@@ -39,14 +39,7 @@ export type Address = {
 /** Icon keys drawn in components/categoryIcons.tsx */
 export type CategoryIcon = 'grill' | 'pharmacy' | 'market' | 'veggies' | 'fish' | 'butcher' | 'clothes' | 'bakery';
 
-export type ShopCategory = {
-  id: string;
-  name: string; // "مشويات"
-  icon: CategoryIcon;
-  bg: string;
-  fg: string;
-};
-
+/** Mock shop, only for screens not connected yet. The real one is `Shop` in src/api/catalog.ts. */
 export type Shop = {
   id: number;
   name: string;
@@ -58,75 +51,9 @@ export type Shop = {
   orderHint: string;
 };
 
-export type PointsEntry = { id: number; title: string; when: string; points: number };
-
-export type PointsSummary = {
-  balance: number;
-  goal: number; // 1000
-  rewardEgp: number; // 20
-  rules: { label: string; value: string }[];
-  history: PointsEntry[];
-};
-
 export type MapPlace = { title: string; subtitle: string; lat: number; lng: number };
 
-/* ---------- orders (customer side) ---------- */
-
-export type WalletType = 'vodafone_cash' | 'instapay';
-
-export type CourierSummary = {
-  id: number;
-  name: string;
-  firstName: string;
-  initial: string;
-  avatarBg: string;
-  avatarFg: string;
-  rating: number;
-  trips: number;
-  vehicle: string; // "موتوسيكل أحمر"
-  phone: string; // 11 digits, LTR
-  wallet: { type: WalletType; label: string; number: string };
-  memberSince: string;
-  completionRate: number; // %
-  verified: boolean;
-};
-
-export type Offer = {
-  id: number;
-  courier: CourierSummary;
-  price: number;
-  etaText: string; // "على بعد ٤ دقايق"
-  acceptsYourPrice: boolean;
-};
-
-export type InvoiceItem = { name: string; price: number; tag?: string };
-
-export type ShopInvoice = {
-  id: number;
-  orderId: number;
-  shopId: number;
-  shopName: string;
-  index: number; // 1-based
-  of: number;
-  items: InvoiceItem[];
-  photoTime: string;
-  hasPaperPhoto: boolean;
-};
-
-export type TrackingStep = { title: string; subtitle: string; subtitleAfter?: string };
-
-export type ActiveOrder = {
-  id: number;
-  kind: 'shops' | 'anything';
-  createdAt: string; // "٢:٣٠ م"
-  date: string; // "٦ نوفمبر ٢٠٢٦"
-  courier: CourierSummary;
-  shopIds: number[];
-  deliveryFee: number;
-  unreadMessages: number;
-  steps: TrackingStep[];
-  wishSummary: string;
-};
+/* ---------- chat bubble ---------- */
 
 export type ChatMessage = {
   id: string;
@@ -139,36 +66,13 @@ export type ChatMessage = {
   /** System cards in the courier chat: invoice sent / goods picked up. */
   variant?: 'invoice' | 'unlock';
   invoice?: { total: number; count: number };
-};
-
-export type Review = { id: number; initial: string; name: string; date: string; stars: number; text: string };
-
-export type CourierReviews = {
-  courierId: number;
-  total: number;
-  distribution: { stars: number; count: number }[];
-  tags: { label: string; count: number }[];
-  reviews: Review[];
+  /** My messages: sending → sent → read, or failed (tap to retry). */
+  status?: 'sending' | 'failed' | 'sent' | 'read';
 };
 
 /* ---------- notifications / history / profile ---------- */
 
 export type NotificationKind = 'invoice' | 'order' | 'offer' | 'chat' | 'money' | 'pending' | 'cancel';
-
-/** App route the notification opens (a plain path, like a deep link). */
-export type NotificationTarget = '/invoice' | '/chat' | '/tracking' | '/offers' | '/points' | '/delivered';
-
-export type AppNotification = {
-  id: number;
-  kind: NotificationKind;
-  title: string;
-  body: string;
-  time: string;
-  unread: boolean;
-  target: NotificationTarget;
-};
-
-export type PushPreview = { title: string; body: string; time: string };
 
 export type OrderStatus = 'on_the_way' | 'searching' | 'delivered' | 'cancelled';
 

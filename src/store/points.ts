@@ -1,32 +1,81 @@
 import { create } from 'zustand';
 
-import { pointsResponse } from '@/mocks/customer';
+import { errorMessage } from '@/api/client';
+import { getPointsHistory, getPointsSummary, redeemPoints, type PointsHistoryItem, type PointsSummary, type RedeemResult } from '@/api/points';
+
+const PAGE_SIZE = 20;
 
 type PointsState = {
-  balance: number;
-  /** true after "استبدل" until the next order uses the discount. */
-  redeemed: boolean;
-  redeem: () => void;
-  /** Dev preview of another balance (design toggle ١٢٠ / ١٠٤٠). */
-  preview: (balance: number) => void;
-  /** Add points once per reason key (e.g. "delivered-1042"). */
-  award: (key: string, points: number) => void;
-  awarded: string[];
+  summary: PointsSummary | null;
+  history: PointsHistoryItem[] | null;
+  page: number;
+  hasNext: boolean;
+  loading: boolean;
+  loadingMore: boolean;
+  redeeming: boolean;
+  error: string | null;
+  /** Summary + first history page (points screens). */
+  load: () => Promise<void>;
+  /** Summary only (home / account points chip). */
+  loadSummary: () => Promise<void>;
+  loadMore: () => Promise<void>;
+  /** POST /points/redeem, then reload. Throws the ApiError (e.g. NOT_ENOUGH_POINTS). */
+  redeem: () => Promise<RedeemResult>;
+  clear: () => void;
 };
 
-const { balance, goal } = pointsResponse.data;
+const initial = { summary: null, history: null, page: 0, hasNext: false, loading: false, loadingMore: false, redeeming: false, error: null };
 
-/** Customer points (local only). Home's points chip and 10-Points read this. */
+/** The signed-in customer's / courier's points (GET /api/v1/points + /history). */
 export const usePoints = create<PointsState>((set, get) => ({
-  balance,
-  redeemed: false,
-  redeem: () => {
-    if (get().balance >= goal && !get().redeemed) set((s) => ({ balance: s.balance - goal, redeemed: true }));
+  ...initial,
+
+  load: async () => {
+    if (get().loading) return;
+    set({ loading: true });
+    try {
+      const [summary, page] = await Promise.all([getPointsSummary(), getPointsHistory(0, PAGE_SIZE)]);
+      set({ summary, history: page.items, page: 0, hasNext: page.hasNext, error: null });
+    } catch (e) {
+      set({ error: errorMessage(e) });
+    } finally {
+      set({ loading: false });
+    }
   },
-  preview: (b) => set({ balance: b, redeemed: false }),
-  awarded: [],
-  award: (key, points) => {
-    if (get().awarded.includes(key)) return;
-    set((s) => ({ balance: s.balance + points, awarded: [...s.awarded, key] }));
+
+  loadSummary: async () => {
+    try {
+      set({ summary: await getPointsSummary() });
+    } catch {
+      // keep the last value on screen
+    }
   },
+
+  loadMore: async () => {
+    const { hasNext, loadingMore, page, history } = get();
+    if (!hasNext || loadingMore || !history) return;
+    set({ loadingMore: true });
+    try {
+      const next = await getPointsHistory(page + 1, PAGE_SIZE);
+      const seen = new Set(history.map((h) => h.id));
+      set((s) => ({ history: [...(s.history ?? []), ...next.items.filter((h) => !seen.has(h.id))], page: next.page, hasNext: next.hasNext }));
+    } catch {
+      // keep what is shown
+    } finally {
+      set({ loadingMore: false });
+    }
+  },
+
+  redeem: async () => {
+    set({ redeeming: true });
+    try {
+      const r = await redeemPoints();
+      await get().load();
+      return r;
+    } finally {
+      set({ redeeming: false });
+    }
+  },
+
+  clear: () => set(initial),
 }));

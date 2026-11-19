@@ -1,24 +1,9 @@
-import type { ApiList, Shop, ShopCategory } from './types';
+import type { ApiList, Shop } from './types';
 
-export const categoriesResponse: ApiList<ShopCategory> = {
-  total: 8,
-  data: [
-    { id: 'grill', name: 'مشويات', icon: 'grill', bg: '#FDEBDD', fg: '#B4471B' },
-    { id: 'pharmacy', name: 'صيدليات', icon: 'pharmacy', bg: '#E1EEF0', fg: '#0F4C5C' },
-    { id: 'market', name: 'سوبر ماركت', icon: 'market', bg: '#FFF1CC', fg: '#8A5A00' },
-    { id: 'veggies', name: 'خضار وفاكهة', icon: 'veggies', bg: '#E3F1DF', fg: '#3B6D11' },
-    { id: 'fish', name: 'أسماك', icon: 'fish', bg: '#DDEFF7', fg: '#185FA5' },
-    { id: 'butcher', name: 'جزارة', icon: 'butcher', bg: '#FBE3E4', fg: '#A32D2D' },
-    { id: 'clothes', name: 'ملابس', icon: 'clothes', bg: '#EEEDFE', fg: '#534AB7' },
-    { id: 'bakery', name: 'مخبوزات', icon: 'bakery', bg: '#F5EBDD', fg: '#854F0B' },
-  ],
-};
-
-export const streetsResponse: ApiList<string> = {
-  total: 3,
-  data: ['ش. الجمهورية', 'ش. النصر', 'ش. المدارس'],
-};
-
+/**
+ * Sample shops for the screens that are not connected yet (11-Tracking shows the active mock order's shops).
+ * 06-Shops / 07-ShopOrder use GET /api/v1/shops — see src/api/catalog.ts.
+ */
 export const shopsResponse: ApiList<Shop> = {
   total: 8,
   data: [
@@ -33,16 +18,5 @@ export const shopsResponse: ApiList<Shop> = {
   ],
 };
 
-export const categoryById = (id: string) => categoriesResponse.data.find((c) => c.id === id);
 export const shopById = (id: number) => shopsResponse.data.find((s) => s.id === id);
 
-/** Shop tile letter, like the design: the name without its category word and "ال". */
-export function shopInitial(name: string): string {
-  const prefixes = ['مشويات ', 'صيدلية ', 'سوبر ماركت ', 'فكهاني ', 'أسماك ', 'جزارة ', 'ملابس ', 'مخبز '];
-  let n = name;
-  for (const p of prefixes) n = n.replace(p, '');
-  return n.replace('ال', '').charAt(0);
-}
-
-/** Delivery pricing from the design: 15 for the first shop, +5 for each extra one, max 5 shops. */
-export const DELIVERY = { base: 15, perExtraShop: 5, maxShops: 5, minOffer: 10, maxOffer: 100, offerStep: 5 } as const;

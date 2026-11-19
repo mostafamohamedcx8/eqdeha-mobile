@@ -1,33 +1,85 @@
-import { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import { errorMessage } from '@/api/client';
+import { deliverOrder, getOrderFinalInvoice } from '@/api/courier';
+import type { FinalInvoice, PaymentMethod } from '@/api/orders';
 import { AppText, Button, Card, Checkbox, FieldError, FooterBar, KeyValueRow, OptionButton, ScreenContainer, SectionTitle, TopBar } from '@/components/ui';
-import { courierOrderResponse } from '@/mocks/courier';
-import { DELIVERY } from '@/mocks/shops';
+import { positionText } from '@/features/courier/debt';
+import { idParam, useCourierOrder } from '@/features/courier/useCourierOrder';
+import { orderLabel, WALLET_LABEL, walletNumberText } from '@/features/orders/orderView';
 import { useCourier } from '@/store/courier';
 import { colors, fontSize, radii, spacing } from '@/theme';
-import { ar, money, orderNo } from '@/utils/format';
+import { showErrorPopup, showInfo } from '@/utils/alert';
+import { ar, money } from '@/utils/format';
+import { getMyLocation } from '@/utils/location';
 import { goBack, resetTo } from '@/utils/nav';
-import { formatLocalPhone } from '@/utils/phone';
 
-/** 29-CDeliver: final invoice, how the customer paid, then "تم التسليم". */
+/** "٢٠٪" — commission rate as sent by the backend (e.g. 20.00). */
+const pct = (v: number) => `${ar(Number(v.toFixed(2)))}٪`;
+
+/** 29-CDeliver (`?id=`): final invoice, how the customer paid, then "تم التسليم" → POST /deliver (with my location). */
 export default function CourierDeliverScreen() {
-  const order = courierOrderResponse.data;
-  const { invoices, debt, completeDelivery } = useCourier();
-  const [pay, setPay] = useState<'cash' | 'wallet'>('cash');
+  const params = useLocalSearchParams<{ id?: string }>();
+  const id = idParam(params.id);
+  const { order, error } = useCourierOrder(id, { poll: false });
+  const me = useCourier((s) => s.me);
+  const debt = useCourier((s) => s.debt);
+  const applyDebt = useCourier((s) => s.applyDebt);
+  const [final, setFinal] = useState<FinalInvoice | null>(null);
+  const [pay, setPay] = useState<PaymentMethod | null>(null);
   const [got, setGot] = useState(true);
   const [submitted, setSubmitted] = useState(false);
+  const [sending, setSending] = useState(false);
 
-  // Sent invoices, or the sample totals when previewing this screen directly.
-  const shopTotals = order.shops.map((s, i) => invoices[i]?.total ?? s.invoiceItems.reduce((a, it) => a + it.price, 0));
-  const due = shopTotals.reduce((a, b) => a + b, 0) + order.fee;
-  const extra = Math.max(0, order.shops.length - 1) * DELIVERY.perExtraShop;
+  useEffect(() => {
+    if (id == null) return;
+    getOrderFinalInvoice(id)
+      .then(setFinal)
+      .catch((e) => showErrorPopup(errorMessage(e)));
+  }, [id]);
 
-  const done = () => {
+  if (id == null || !order || !final) {
+    return (
+      <ScreenContainer statusBar="light" header={<TopBar title="سلّم وحصّل" onBack={() => goBack('/courier-home')} paddingTop={48} />} contentStyle={styles.body}>
+        {error ? (
+          <AppText size={fontSize.body} color={colors.dangerText} center>
+            {error}
+          </AppText>
+        ) : (
+          <ActivityIndicator color={colors.primary} />
+        )}
+      </ScreenContainer>
+    );
+  }
+
+  const method = pay ?? order.paymentMethod;
+  const due = final.total;
+  const share = Math.round((order.deliveryFee - order.commissionAmount) * 100) / 100;
+  const firstName = order.customer.name.split(' ')[0] ?? '';
+
+  const done = async () => {
     setSubmitted(true);
-    if (!got) return;
-    completeDelivery();
-    resetTo('/courier-home');
+    if (!got || sending) return;
+    setSending(true);
+    try {
+      const at = await getMyLocation({ precise: true });
+      if (!at) return; // the popup already asked for the location
+      const r = await deliverOrder(order.id, { paymentMethod: method, paymentReceived: true, lat: at.lat, lng: at.lng });
+      applyDebt(r.debt, r.debtStatus);
+      const parts = [
+        `عمولة التطبيق ${money(r.commissionAmount)} اتضافت على حسابك، فبقى عليك ${money(r.debt)}.`,
+        r.pointsEarned > 0 ? `وكسبت ${ar(r.pointsEarned)} نقطة.` : '',
+        r.debtStatus !== 'ok' ? 'وصلت لحد العمولة، سدّد عشان تقدر تاخد أوردرات جديدة.' : '',
+      ];
+      showInfo('تم التسليم', parts.filter(Boolean).join(' '));
+      resetTo('/courier-home');
+    } catch (e) {
+      showErrorPopup(errorMessage(e));
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -37,24 +89,27 @@ export default function CourierDeliverScreen() {
         <TopBar
           title="سلّم وحصّل"
           titleSize={19}
-          subtitle={`أوردر ${orderNo(order.id)} · ${order.customer.firstName} · ${order.address.split('، الدور')[0]}`}
-          onBack={() => goBack('/courier-chat')}
+          subtitle={`أوردر ${orderLabel(order.orderNumber, order.id)} · ${firstName} · ${order.dropoff.address}`}
+          onBack={() => goBack({ pathname: '/courier-chat', params: { id: String(order.id) } })}
           paddingTop={48}
           paddingBottom={14}
         />
       }
       footer={
         <FooterBar paddingTop={12} paddingBottom={26}>
-          <Button variant="success" title="تم التسليم" weight="extrabold" onPress={done} />
+          <Button variant="success" title="تم التسليم" weight="extrabold" onPress={done} loading={sending} />
         </FooterBar>
       }
       contentStyle={styles.body}>
       <Card padding={spacing.xl} gap={spacing.md}>
         <SectionTitle>الفاتورة النهائية</SectionTitle>
-        {order.shops.map((s, i) => (
-          <KeyValueRow key={s.shopId} label={s.shopName} value={money(shopTotals[i])} color={colors.textMuted} />
+        {final.invoices.map((inv) => (
+          <KeyValueRow key={inv.invoiceId} label={inv.shopName ?? 'الحاجة'} value={money(inv.total)} color={colors.textMuted} />
         ))}
-        <KeyValueRow label={`التوصيل (${ar(DELIVERY.base)} + ${ar(extra)})`} value={money(order.fee)} color={colors.textMuted} />
+        <KeyValueRow label="التوصيل" value={money(final.deliveryFee)} color={colors.textMuted} />
+        {final.pointsDiscount > 0 ? (
+          <KeyValueRow label="خصم نقاط العميل" value={`−${money(final.pointsDiscount)}`} color={colors.successText} valueColor={colors.successText} />
+        ) : null}
         <View style={styles.due}>
           <AppText size={fontSize.md} weight="extrabold">
             تحصّل من العميل
@@ -68,24 +123,26 @@ export default function CourierDeliverScreen() {
       <Card padding={spacing.xl} gap={spacing.ml}>
         <SectionTitle>العميل دفع إزاي؟</SectionTitle>
         <View style={styles.grid}>
-          <OptionButton size="sm" label="كاش في إيدي" selected={pay === 'cash'} onPress={() => setPay('cash')} style={styles.opt} />
-          <OptionButton size="sm" label="حوّل على محفظتي" selected={pay === 'wallet'} onPress={() => setPay('wallet')} style={styles.opt} />
+          <OptionButton size="sm" label="كاش في إيدي" selected={method === 'cash'} onPress={() => setPay('cash')} style={styles.opt} />
+          <OptionButton size="sm" label="حوّل على محفظتي" selected={method === 'transfer'} onPress={() => setPay('transfer')} style={styles.opt} />
         </View>
         <View style={styles.gotBox}>
           <Checkbox checked={got} onChange={setGot} tone="success" hasError={submitted && !got}>
-            {pay === 'cash' ? (
+            {method === 'cash' ? (
               <AppText size={fontSize.body} weight="semibold">{`استلمت ${money(due)} كاش من العميل`}</AppText>
             ) : (
               <View>
                 <AppText size={fontSize.body} weight="semibold">{`وصلني ${money(due)} على محفظتي`}</AppText>
-                <AppText size={fontSize.sm} color={colors.textMuted} style={styles.ltr}>
-                  {`فودافون كاش · ${formatLocalPhone('01122334455')}`}
-                </AppText>
+                {me?.walletType && me.walletNumber ? (
+                  <AppText size={fontSize.sm} color={colors.textMuted} style={styles.ltr}>
+                    {`${WALLET_LABEL[me.walletType]} · ${walletNumberText(me.walletNumber)}`}
+                  </AppText>
+                ) : null}
               </View>
             )}
           </Checkbox>
         </View>
-        {pay === 'wallet' ? (
+        {method === 'transfer' ? (
           <AppText size={fontSize.sm} lineHeight={1.6} color={colors.textMuted}>
             اتأكد إن التحويل وصل قبل ما تسلّم.
           </AppText>
@@ -94,15 +151,23 @@ export default function CourierDeliverScreen() {
       </Card>
 
       <View style={styles.earn}>
-        <KeyValueRow label="ليك من التوصيل" value={`+${money(order.courierShare)}`} valueWeight="extrabold" valueColor={colors.successText} />
+        <KeyValueRow label="ليك من التوصيل" value={`+${money(share)}`} valueWeight="extrabold" valueColor={colors.successText} />
         <KeyValueRow
-          label={`عمولة التطبيق (${ar(order.commissionPct)}٪ من ${ar(order.fee)})`}
-          value={`−${money(order.commission)}`}
+          label={`عمولة التطبيق (${pct(order.commissionRate)} من ${ar(order.deliveryFee)})`}
+          value={`−${money(order.commissionAmount)}`}
           valueWeight="extrabold"
           valueColor={colors.dangerText}
         />
+        {final.pointsDiscount > 0 ? (
+          <KeyValueRow
+            label="خصم نقاط العميل (التطبيق بيرجعهولك)"
+            value={`+${money(final.pointsDiscount)}`}
+            valueWeight="extrabold"
+            valueColor={colors.successText}
+          />
+        ) : null}
         <AppText size={fontSize.sm} color={colors.primary} style={styles.earnNote}>
-          {`العمولة بتتضاف على اللي عليك: من −${ar(debt)} لـ −${ar(debt + order.commission)} ج`}
+          {`حسابك مع التطبيق: من ${positionText(debt)} لـ ${positionText(debt + order.commissionAmount - final.pointsDiscount)}`}
         </AppText>
       </View>
     </ScreenContainer>

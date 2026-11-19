@@ -15,7 +15,7 @@ import {
   shadow,
   useDesignInsets,
 } from '@/components/ui';
-import { pinPlaceResponse } from '@/mocks/customer';
+import { AREA_CENTER, pinPlaceResponse } from '@/mocks/customer';
 import type { MapPlace } from '@/mocks/types';
 import { type MapMode, useOrderDraft } from '@/store/orderDraft';
 import { colors, fontSize, radii, spacing } from '@/theme';
@@ -31,14 +31,15 @@ export default function MapPickScreen() {
   const map = useRef<MapCanvasHandle>(null);
 
   const [mode, setMode] = useState<MapMode>(params.mode === 'start' ? 'start' : 'end');
-  const [center, setCenter] = useState<LatLng>({ lat: draft.delivery.lat, lng: draft.delivery.lng });
+  const startAt = (params.mode === 'start' ? draft.pickup ?? draft.delivery : draft.delivery ?? draft.pickup) ?? AREA_CENTER;
+  const [center, setCenter] = useState<LatLng>({ lat: startAt.lat, lng: startAt.lng });
   const [place, setPlace] = useState<MapPlace>(pinPlaceResponse.data);
   const [query, setQuery] = useState('');
-  const [building, setBuilding] = useState(draft.delivery.building ?? '');
-  const [floor, setFloor] = useState(draft.delivery.floor ?? '');
-  const [apartment, setApartment] = useState(draft.delivery.apartment ?? '');
-  const [landmark, setLandmark] = useState(draft.delivery.landmark ?? '');
-  const [placeName, setPlaceName] = useState('');
+  const [building, setBuilding] = useState(draft.delivery?.building ?? '');
+  const [floor, setFloor] = useState(draft.delivery?.floor ?? '');
+  const [apartment, setApartment] = useState(draft.delivery?.apartment ?? '');
+  const [landmark, setLandmark] = useState(draft.delivery?.landmark ?? '');
+  const [placeName, setPlaceName] = useState(draft.pickup?.address ?? '');
   const [submitted, setSubmitted] = useState(false);
   const end = mode === 'end';
 
@@ -66,13 +67,8 @@ export default function MapPickScreen() {
     setSubmitted(true);
     if (end) {
       if (!building.trim()) return;
-      const details = [`عمارة ${building.trim()}`, floor.trim() && `الدور ${floor.trim()}`, apartment.trim() && `شقة ${apartment.trim()}`]
-        .filter(Boolean)
-        .join('، ');
       draft.setDelivery({
-        ...draft.delivery,
-        street: place.title,
-        details,
+        address: place.title,
         building: building.trim(),
         floor: floor.trim(),
         apartment: apartment.trim(),
@@ -81,8 +77,7 @@ export default function MapPickScreen() {
         lng: center.lng,
       });
     } else {
-      draft.setPickupPlace(placeName.trim() || place.subtitle);
-      draft.setPickupFrom('map');
+      draft.setPickup({ lat: center.lat, lng: center.lng, address: placeName.trim() || place.subtitle });
     }
     goBack('/any-order');
   };

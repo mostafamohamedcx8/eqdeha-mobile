@@ -1,23 +1,25 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { ChatIcon, PhoneCallIcon } from '@/components/icons';
+import { ChatIcon } from '@/components/icons';
 import { AppText, Avatar, LinkText, RatingMeta } from '@/components/ui';
-import type { CourierSummary } from '@/mocks/types';
+import { type CourierView, ratingsText } from '@/features/orders/orderView';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { ar } from '@/utils/format';
-import { callPhone } from '@/utils/phone';
 
-/** White courier card in the 12-Tracking header: info, chat (with unread badge), call. */
-export function CourierCard({ courier, unread }: { courier: CourierSummary; unread: number }) {
+/**
+ * White courier card in the 12-Tracking header: info + chat (with unread badge).
+ * No call button: the backend never gives the customer the courier's phone (privacy rule) — use the chat.
+ */
+export function CourierCard({ courier, unread, orderId }: { courier: CourierView; unread: number; orderId: number }) {
   return (
     <View style={styles.card}>
-      <Avatar initial={courier.initial} bg={courier.avatarBg} fg={courier.avatarFg} size={52} fontSize={21} />
+      <Avatar initial={courier.initial} uri={courier.photo} bg={courier.avatarBg} fg={courier.avatarFg} size={52} fontSize={21} />
       <View style={styles.flex}>
         <AppText size={fontSize.lg} weight="bold">
           {courier.name}
         </AppText>
-        <RatingMeta rating={courier.rating} starSize={13} text={`${courier.vehicle} · ${ar(courier.trips)} مشوار`} />
+        <RatingMeta rating={courier.rating} starSize={13} text={`${courier.vehicle} · ${ratingsText(courier.ratingCount)}`} />
         <LinkText
           weight="bold"
           size={fontSize.sm}
@@ -26,7 +28,11 @@ export function CourierCard({ courier, unread }: { courier: CourierSummary; unre
           شوف التقييمات
         </LinkText>
       </View>
-      <Pressable onPress={() => router.push('/chat')} accessibilityRole="button" accessibilityLabel="شات مع المندوب" style={[styles.btn, styles.chat]}>
+      <Pressable
+        onPress={() => router.push({ pathname: '/chat', params: { id: String(orderId) } })}
+        accessibilityRole="button"
+        accessibilityLabel="شات مع المندوب"
+        style={[styles.btn, styles.chat]}>
         <ChatIcon color={colors.primary} />
         {unread > 0 ? (
           <View style={styles.badge}>
@@ -35,9 +41,6 @@ export function CourierCard({ courier, unread }: { courier: CourierSummary; unre
             </AppText>
           </View>
         ) : null}
-      </Pressable>
-      <Pressable onPress={() => callPhone(courier.phone)} accessibilityRole="button" accessibilityLabel="اتصل بالمندوب" style={[styles.btn, styles.call]}>
-        <PhoneCallIcon color={colors.surface} />
       </Pressable>
     </View>
   );
@@ -49,7 +52,6 @@ const styles = StyleSheet.create({
   link: { alignSelf: 'flex-start' },
   btn: { width: 46, height: 46, borderRadius: radii.input, alignItems: 'center', justifyContent: 'center' },
   chat: { backgroundColor: colors.primaryTint },
-  call: { backgroundColor: colors.success },
   // top-left of the chat button (= end side in RTL)
   badge: {
     position: 'absolute',

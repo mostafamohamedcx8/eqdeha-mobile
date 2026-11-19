@@ -25,7 +25,12 @@ type Props = {
   scrollRef?: React.Ref<ScrollViewInstance>;
   /** e.g. keep a chat scrolled to the newest message. */
   onContentSizeChange?: (w: number, h: number) => void;
+  /** Called when the user scrolls near the bottom (load the next page of a list). */
+  onEndReached?: () => void;
 };
+
+/** Distance from the bottom (px) that counts as "reached the end". */
+const END_THRESHOLD = 240;
 
 /**
  * Every screen sits in this: beige background, keyboard-safe, scrollable.
@@ -43,6 +48,7 @@ export function ScreenContainer({
   scroll = true,
   scrollRef,
   onContentSizeChange,
+  onEndReached,
 }: Props) {
   const inset = useDesignInsets();
   // Only set the sides we own: in RN `paddingTop: 0` would override a screen's
@@ -61,6 +67,14 @@ export function ScreenContainer({
           <ScrollView
             ref={scrollRef}
             onContentSizeChange={onContentSizeChange}
+            onScroll={
+              onEndReached
+                ? ({ nativeEvent: e }) => {
+                    if (e.layoutMeasurement.height + e.contentOffset.y >= e.contentSize.height - END_THRESHOLD) onEndReached();
+                  }
+                : undefined
+            }
+            scrollEventThrottle={onEndReached ? 100 : undefined}
             style={styles.flex}
             contentContainerStyle={[styles.grow, pad, contentStyle]}
             keyboardShouldPersistTaps="handled"

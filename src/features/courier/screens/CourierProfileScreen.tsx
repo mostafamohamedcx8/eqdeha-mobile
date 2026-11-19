@@ -38,6 +38,10 @@ function Section({ title, action, onAction, children }: { title: string; action:
 export default function CourierProfileScreen() {
   const me = courierMeResponse.data;
   const points = useCourier((s) => s.points);
+  // real rating from GET /courier/me (the rest of this screen is still sample data)
+  const live = useCourier((s) => s.me);
+  const ratingAvg = live ? live.ratingAvg : me.rating;
+  const ratingCount = live ? live.ratingCount : me.reviewsCount;
   const signOut = useSession((s) => s.signOut);
   const [photo, setPhoto] = useState<string | null>(null);
 
@@ -76,14 +80,14 @@ export default function CourierProfileScreen() {
             </AppText>
           </View>
           <Pressable
-            onPress={() => router.push({ pathname: '/courier-reviews', params: { courier: String(me.id) } })}
+            onPress={() => router.push('/courier-reviews')}
             accessibilityRole="button"
             style={styles.ratingCard}>
             <StarFilledIcon size={22} />
             <AppText size={fontSize.h4} weight="extrabold" color={colors.textOnPrimary} style={styles.flex}>
-              {`${rating(me.rating)} `}
+              {ratingCount > 0 ? `${rating(ratingAvg)} ` : 'لسه جديد '}
               <AppText size={fontSize.sm} weight="semibold" color={colors.textOnPrimaryMuted}>
-                {`من ${ar(me.reviewsCount)} تقييم`}
+                {ratingCount > 0 ? `من ${ar(ratingCount)} تقييم` : 'مفيش تقييمات لسه'}
               </AppText>
             </AppText>
             <AppText size={fontSize.body2} weight="bold" color={colors.accent}>

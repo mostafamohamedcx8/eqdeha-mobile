@@ -14,7 +14,7 @@ import { useDesignInsets } from './useDesignInsets';
  * One message (13-Chat / 27-CChat). In RTL: mine on the right (teal),
  * theirs on the left (white), system notes centered.
  */
-export function ChatBubble({ message, compact }: { message: ChatMessage; compact?: boolean }) {
+export function ChatBubble({ message, compact, onRetry }: { message: ChatMessage; compact?: boolean; onRetry?: () => void }) {
   if (message.variant === 'invoice' && message.invoice) {
     return (
       <View style={[styles.bubble, styles.invoiceCard, styles.mine]}>
@@ -50,24 +50,53 @@ export function ChatBubble({ message, compact }: { message: ChatMessage; compact
   }
   const mine = message.from === 'me';
   const fg = mine ? colors.textOnPrimary : colors.text;
-  if (message.image) {
-    return (
-      <View style={[styles.bubble, styles.photoBubble, mine ? styles.mine : styles.theirs]}>
-        <PhotoPlaceholder uri={message.image} caption={message.imageCaption} width={220} height={150} iconSize={36} />
-        {message.text ? (
-          <AppText size={15} lineHeight={1.6} color={fg} style={styles.photoText}>
-            {message.text}
-          </AppText>
-        ) : null}
-      </View>
-    );
-  }
-  return (
-    <View style={[styles.bubble, styles.textBubble, compact && styles.compactBubble, mine ? styles.mine : styles.theirs]}>
+  const failed = message.status === 'failed';
+  const meta = <BubbleMeta message={message} mine={mine} />;
+  const bubble = message.image ? (
+    <View style={[styles.bubble, styles.photoBubble, mine ? styles.mine : styles.theirs, failed && styles.failed]}>
+      <PhotoPlaceholder uri={message.image} caption={message.imageCaption} width={220} height={150} iconSize={36} />
+      {message.text ? (
+        <AppText size={15} lineHeight={1.6} color={fg} style={styles.photoText}>
+          {message.text}
+        </AppText>
+      ) : null}
+      {meta}
+    </View>
+  ) : (
+    <View style={[styles.bubble, styles.textBubble, compact && styles.compactBubble, mine ? styles.mine : styles.theirs, failed && styles.failed]}>
       <AppText size={compact ? 14 : 15} lineHeight={1.6} color={fg}>
         {message.text}
       </AppText>
+      {meta}
     </View>
+  );
+  if (failed && onRetry) {
+    return (
+      <Pressable onPress={onRetry} accessibilityRole="button" accessibilityLabel="الرسالة متبعتتش، دوس عشان تبعتها تاني" style={styles.retryWrap}>
+        {bubble}
+        <AppText size={11} weight="bold" color={colors.dangerStrong}>
+          متبعتتش · دوس عشان تبعت تاني
+        </AppText>
+      </Pressable>
+    );
+  }
+  return bubble;
+}
+
+const STATUS_MARK: Record<NonNullable<ChatMessage['status']>, string> = { sending: '…', failed: '!', sent: '✓', read: '✓✓' };
+
+/** "٢:٣٠ م ✓✓" under a message (status only on mine). */
+function BubbleMeta({ message, mine }: { message: ChatMessage; mine: boolean }) {
+  if (!message.time && !message.status) return null;
+  const mark = mine && message.status ? ` ${STATUS_MARK[message.status]}` : '';
+  const read = message.status === 'read';
+  return (
+    <AppText
+      size={10}
+      color={mine ? (read ? colors.accent : colors.textOnPrimaryMuted) : colors.placeholder}
+      style={[styles.meta, mine ? styles.metaMine : styles.metaTheirs]}>
+      {`${message.time ?? ''}${mark}`}
+    </AppText>
   );
 }
 
@@ -147,6 +176,11 @@ const styles = StyleSheet.create({
   send42: { width: 42, height: 42, borderRadius: 21 },
   photoBubble: { padding: spacing.sm, gap: spacing.sm },
   photoText: { paddingHorizontal: spacing.md, paddingBottom: spacing.xs },
+  failed: { opacity: 0.6 },
+  retryWrap: { alignSelf: 'stretch', alignItems: 'flex-start', gap: 2 },
+  meta: { marginTop: 2 },
+  metaMine: { alignSelf: 'flex-end' },
+  metaTheirs: { alignSelf: 'flex-start' },
   // RTL: flex-start = right side
   mine: { alignSelf: 'flex-start', backgroundColor: colors.primary, borderBottomStartRadius: 4 },
   theirs: { alignSelf: 'flex-end', backgroundColor: colors.surface, borderBottomEndRadius: 4 },

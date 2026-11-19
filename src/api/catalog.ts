@@ -20,3 +20,54 @@ export async function getCategories(): Promise<Category[]> {
   const { data } = await api.get<Category[]>('/api/v1/categories');
   return data;
 }
+
+/** Paginated list — mirrors the backend PageResponse. */
+export type PageResponse<T> = {
+  items: T[];
+  page: number;
+  size: number;
+  totalItems: number;
+  totalPages: number;
+  hasNext: boolean;
+};
+
+/** GET /api/v1/shops item — mirrors the backend ShopResponse. */
+export type Shop = {
+  id: number;
+  categoryId: number;
+  categoryName: string;
+  name: string;
+  /** relative path (use fileUrl()), may be null */
+  photoUrl: string | null;
+  street: string;
+  lat: number;
+  lng: number;
+  /** "HH:mm" Cairo time. closesAt < opensAt = past midnight, equal = open 24h */
+  opensAt: string;
+  closesAt: string;
+  /** the admin's manual open/closed switch */
+  isOpen: boolean;
+  /** switch on AND Cairo time now inside the opening hours */
+  openNow: boolean;
+};
+
+export type ShopsQuery = {
+  /** omitted = shops of every active category */
+  categoryId?: number;
+  /** part of the shop name or street (server-side contains search) */
+  q?: string;
+  page?: number;
+  size?: number;
+};
+
+/** Shops of active categories, sorted by name. Unknown / inactive categoryId → 404 CATEGORY_NOT_FOUND. */
+export async function getShops(query: ShopsQuery): Promise<PageResponse<Shop>> {
+  const { data } = await api.get<PageResponse<Shop>>('/api/v1/shops', { params: query });
+  return data;
+}
+
+/** One shop; 404 SHOP_NOT_FOUND when deleted or its category is hidden. */
+export async function getShop(id: number): Promise<Shop> {
+  const { data } = await api.get<Shop>(`/api/v1/shops/${id}`);
+  return data;
+}

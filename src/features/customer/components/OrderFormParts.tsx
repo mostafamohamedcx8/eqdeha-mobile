@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
+import type { PaymentMethod } from '@/api/orders';
 import { HomeIcon } from '@/components/icons';
 import { AppText, OptionButton } from '@/components/ui';
-import type { Address, PaymentMethod } from '@/mocks/types';
+import type { DraftDropoff } from '@/store/orderDraft';
 import { colors, fontSize, radii, spacing } from '@/theme';
 
 /** "كاش / تحويل للمندوب" two-choice grid (07, 08). */
@@ -11,49 +12,54 @@ export function PaymentChoice({ value, onChange }: { value: PaymentMethod; onCha
   return (
     <View style={styles.grid}>
       <OptionButton size="sm" label="كاش" selected={value === 'cash'} onPress={() => onChange('cash')} />
-      <OptionButton size="sm" label="تحويل للمندوب" selected={value === 'wallet'} onPress={() => onChange('wallet')} />
+      <OptionButton size="sm" label="تحويل للمندوب" selected={value === 'transfer'} onPress={() => onChange('transfer')} />
     </View>
   );
 }
 
-/** Two equal choice buttons (08 "هيجيبها منين؟"). */
-export function ChoicePair<T extends string>({ options, value, onChange }: { options: { value: T; label: string }[]; value: T; onChange: (v: T) => void }) {
-  return (
-    <View style={styles.grid}>
-      {options.map((o) => (
-        <OptionButton key={o.value} size="sm" label={o.label} selected={value === o.value} onPress={() => onChange(o.value)} />
-      ))}
-    </View>
-  );
+/** "عمارة ١٢، الدور ٣، شقة ٥" */
+export function addressDetails(a: DraftDropoff): string {
+  return [a.building && `عمارة ${a.building}`, a.floor && `الدور ${a.floor}`, a.apartment && `شقة ${a.apartment}`]
+    .filter(Boolean)
+    .join('، ');
 }
 
-/** "البيت · ش. الجمهورية…  غيّر من الخريطة" row → 09-MapPick (end point). */
-export function DeliveryAddressRow({ address, compact }: { address: Address; compact?: boolean }) {
+/** Delivery address row → 09-MapPick (end point). Without an address it asks the customer to pick one. */
+export function DeliveryAddressRow({ address, compact, error }: { address: DraftDropoff | null; compact?: boolean; error?: string | null }) {
   const open = () => router.push({ pathname: '/map-pick', params: { mode: 'end' } });
+  const details = address ? addressDetails(address) : '';
   return (
-    <Pressable onPress={open} accessibilityRole="button" style={[styles.address, compact && styles.addressCompact]}>
-      {compact ? null : (
-        <View style={styles.homeIcon}>
-          <HomeIcon size={20} color={colors.accentIcon} />
+    <View style={styles.wrap}>
+      <Pressable onPress={open} accessibilityRole="button" style={[styles.address, compact && styles.addressCompact, error ? styles.addressError : null]}>
+        {compact ? null : (
+          <View style={styles.homeIcon}>
+            <HomeIcon size={20} color={colors.accentIcon} />
+          </View>
+        )}
+        <View style={styles.flex}>
+          <AppText size={fontSize.body} weight="bold">
+            {address ? address.address : 'حدد مكان التوصيل'}
+          </AppText>
+          <AppText size={fontSize.sm} color={colors.textMuted} numberOfLines={1}>
+            {address ? details || address.landmark : 'اختار المكان على الخريطة'}
+          </AppText>
         </View>
-      )}
-      <View style={styles.flex}>
-        <AppText size={fontSize.body} weight="bold">
-          {address.label}
+        <AppText size={compact ? fontSize.sm : fontSize.body2} weight="bold" color={colors.primary}>
+          {address ? (compact ? 'غيّر' : 'غيّر من الخريطة') : 'حدد'}
         </AppText>
-        <AppText size={fontSize.sm} color={colors.textMuted} numberOfLines={1}>
-          {`${address.street}، ${address.details}`}
+      </Pressable>
+      {error ? (
+        <AppText size={fontSize.sm} color={colors.dangerText}>
+          {error}
         </AppText>
-      </View>
-      <AppText size={compact ? fontSize.sm : fontSize.body2} weight="bold" color={colors.primary}>
-        {compact ? 'غيّر' : 'غيّر من الخريطة'}
-      </AppText>
-    </Pressable>
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  wrap: { gap: spacing.xs },
   grid: { flexDirection: 'row', gap: spacing.md },
   address: {
     flexDirection: 'row',
@@ -63,7 +69,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     backgroundColor: colors.background,
     borderRadius: radii.input,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
   addressCompact: { gap: spacing.ml, borderRadius: radii.md },
+  addressError: { borderColor: colors.danger },
   homeIcon: { width: 40, height: 40, borderRadius: radii.md, backgroundColor: colors.accentLight, alignItems: 'center', justifyContent: 'center' },
 });

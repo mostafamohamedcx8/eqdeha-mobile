@@ -1,47 +1,75 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
+import { ApiError, errorMessage } from '@/api/client';
+import { getFinalInvoice, rateOrder, type RatingTag } from '@/api/orders';
 import { CheckIcon, InfoIcon, StarFilledIcon } from '@/components/icons';
 import { AppText, Avatar, Button, FilterChip, LinkText, ScreenContainer, StarRating, TextArea, useDesignInsets } from '@/components/ui';
-import { RATING_TAGS, RATING_WORDS } from '@/mocks/orders';
-import { useActiveOrder } from '@/store/activeOrder';
-import { useOrderDraft } from '@/store/orderDraft';
-import { usePoints } from '@/store/points';
+import { courierView, orderLabel, RATING_TAG_OPTIONS } from '@/features/orders/orderView';
+import { useCustomerOrder, useOrderIdParam } from '@/features/orders/useCustomerOrder';
+import { RATING_WORDS } from '@/mocks/orders';
 import { colors, fontSize, radii, spacing } from '@/theme';
-import { showInfo } from '@/utils/alert';
-import { money, orderNo } from '@/utils/format';
+import { showErrorPopup, showInfo } from '@/utils/alert';
+import { ar, money } from '@/utils/format';
 import { resetTo } from '@/utils/nav';
 
-import { useOrderTotals } from '../orderTotals';
-
-const DELIVERED_POINTS = 10;
-const RATING_POINTS = 2;
-
-/** 16-Delivered: done + rate the courier (stars, tags, comment). */
+/** 16-Delivered (`?id=`): done + rate the courier (stars, tags, comment) → POST /orders/{id}/rating. */
 export default function DeliveredScreen() {
   const inset = useDesignInsets();
-  const { order, due } = useOrderTotals();
-  const finalPayment = useActiveOrder((s) => s.finalPayment);
-  const resetOrder = useActiveOrder((s) => s.reset);
-  const resetDraft = useOrderDraft((s) => s.reset);
-  const award = usePoints((s) => s.award);
+  const params = useLocalSearchParams<{ id?: string }>();
+  const id = useOrderIdParam(params.id);
+  const { order, error } = useCustomerOrder(id, { poll: false });
+  const [total, setTotal] = useState<number | null>(null);
   const [stars, setStars] = useState(5);
-  const [tags, setTags] = useState<string[]>(['سريع']);
+  const [tags, setTags] = useState<RatingTag[]>(['FAST']);
   const [comment, setComment] = useState('');
-  const c = order.courier;
+  const [sending, setSending] = useState(false);
 
-  // +10 points for a delivered order (once).
-  useEffect(() => award(`delivered-${order.id}`, DELIVERED_POINTS), [award, order.id]);
+  useEffect(() => {
+    if (id == null) return;
+    getFinalInvoice(id)
+      .then((f) => setTotal(f.total))
+      .catch(() => setTotal(null));
+  }, [id]);
 
-  const finish = (rated: boolean) => {
-    if (rated) award(`rated-${order.id}`, RATING_POINTS);
-    resetOrder();
-    resetDraft();
-    resetTo('/home');
+  if (!order) {
+    return (
+      <ScreenContainer paddingTop={60} contentStyle={styles.body}>
+        {error ? (
+          <AppText size={fontSize.body} color={colors.dangerText} center>
+            {error}
+          </AppText>
+        ) : (
+          <ActivityIndicator color={colors.primary} />
+        )}
+      </ScreenContainer>
+    );
+  }
+
+  const c = order.courier ? courierView(order.courier) : null;
+  const rated = !!order.ratedAt;
+  const paid = order.paidWith ?? order.paymentMethod;
+
+  const finish = () => resetTo('/home');
+
+  const send = async () => {
+    if (sending) return;
+    setSending(true);
+    try {
+      const r = await rateOrder(order.id, { stars, tags, comment });
+      showInfo('شكراً على تقييمك', r.pointsEarned > 0 ? `اتضافلك ${ar(r.pointsEarned)} نقاط.` : 'رأيك بيفرق معانا.');
+      finish();
+    } catch (e) {
+      // already rated / window closed → nothing more to do here
+      if (e instanceof ApiError && (e.code === 'ALREADY_RATED' || e.code === 'RATING_WINDOW_CLOSED')) showErrorPopup(e.message, 'مينفعش تقيّم', finish);
+      else showErrorPopup(errorMessage(e));
+    } finally {
+      setSending(false);
+    }
   };
 
-  const toggle = (t: string) => setTags((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
+  const toggle = (t: RatingTag) => setTags((cur) => (cur.includes(t) ? cur.filter((x) => x !== t) : [...cur, t]));
 
   return (
     <ScreenContainer
@@ -49,12 +77,18 @@ export default function DeliveredScreen() {
       contentStyle={styles.body}
       footer={
         <View style={[styles.footer, { paddingBottom: inset.bottom(28) }]}>
-          <Button title="ابعت التقييم" weight="extrabold" onPress={() => finish(true)} />
-          <Pressable onPress={() => finish(false)} accessibilityRole="button" style={styles.later}>
-            <AppText size={fontSize.body} weight="bold" color={colors.textMuted}>
-              بعدين
-            </AppText>
-          </Pressable>
+          {rated || !c ? (
+            <Button title="رجوع للرئيسية" weight="extrabold" onPress={finish} />
+          ) : (
+            <>
+              <Button title="ابعت التقييم" weight="extrabold" onPress={send} loading={sending} />
+              <Pressable onPress={finish} accessibilityRole="button" style={styles.later}>
+                <AppText size={fontSize.body} weight="bold" color={colors.textMuted}>
+                  بعدين
+                </AppText>
+              </Pressable>
+            </>
+          )}
         </View>
       }>
       <View style={styles.hero}>
@@ -67,37 +101,43 @@ export default function DeliveredScreen() {
           أوردرك وصل، بالهنا
         </AppText>
         <AppText size={fontSize.body} color={colors.textMuted} center>
-          {`أوردر ${orderNo(order.id)} · دفعت ${money(due)} ${finalPayment === 'cash' ? 'كاش' : 'تحويل'}`}
+          {`أوردر ${orderLabel(order.orderNumber, order.id)}${total != null ? ` · دفعت ${money(total)} ${paid === 'cash' ? 'كاش' : 'تحويل'}` : ''}`}
         </AppText>
         <View style={styles.points}>
           <StarFilledIcon size={18} />
           <AppText size={fontSize.body} weight="extrabold" color={colors.warningText}>
-            +١٠ نقاط اتضافوا لحسابك
+            اتضافلك نقاط على الأوردر ده
           </AppText>
         </View>
-        <LinkText weight="bold" size={fontSize.body} onPress={() => router.push('/final-invoice')}>
+        <LinkText weight="bold" size={fontSize.body} onPress={() => router.push({ pathname: '/final-invoice', params: { id: String(order.id) } })}>
           شوف الفاتورة
         </LinkText>
       </View>
 
-      <View style={styles.rateCard}>
-        <Avatar initial={c.initial} bg={c.avatarBg} fg={c.avatarFg} size={60} fontSize={24} />
-        <AppText size={fontSize.lg} weight="bold">
-          {`إيه رأيك في ${c.firstName}؟`}
-        </AppText>
-        <StarRating value={stars} onChange={setStars} />
-        <AppText size={fontSize.body2} weight="bold" color={colors.accentIcon}>
-          {RATING_WORDS[stars]}
-        </AppText>
-        <View style={styles.tags}>
-          {RATING_TAGS.map((t) => (
-            <FilterChip key={t} variant="tag" label={t} selected={tags.includes(t)} onPress={() => toggle(t)} />
-          ))}
+      {c && !rated ? (
+        <View style={styles.rateCard}>
+          <Avatar initial={c.initial} uri={c.photo} bg={c.avatarBg} fg={c.avatarFg} size={60} fontSize={24} />
+          <AppText size={fontSize.lg} weight="bold">
+            {`إيه رأيك في ${c.firstName}؟`}
+          </AppText>
+          <StarRating value={stars} onChange={setStars} />
+          <AppText size={fontSize.body2} weight="bold" color={colors.accentIcon}>
+            {RATING_WORDS[stars]}
+          </AppText>
+          <View style={styles.tags}>
+            {RATING_TAG_OPTIONS.map((t) => (
+              <FilterChip key={t.code} variant="tag" label={t.label} selected={tags.includes(t.code)} onPress={() => toggle(t.code)} />
+            ))}
+          </View>
+          <View style={styles.comment}>
+            <TextArea value={comment} onChangeText={setComment} rows={2} maxLength={300} placeholder="عايز تقول حاجة؟ (اختياري)" accessibilityLabel="تعليق" />
+          </View>
         </View>
-        <View style={styles.comment}>
-          <TextArea value={comment} onChangeText={setComment} rows={2} placeholder="عايز تقول حاجة؟ (اختياري)" accessibilityLabel="تعليق" />
-        </View>
-      </View>
+      ) : rated ? (
+        <AppText size={fontSize.body} color={colors.textMuted} center>
+          قيّمت المندوب على الأوردر ده، شكراً ليك.
+        </AppText>
+      ) : null}
 
       <Pressable
         onPress={() => showInfo('في مشكلة في الأوردر؟', 'فريق الدعم هيتواصل معاك على رقمك في أقرب وقت.')}

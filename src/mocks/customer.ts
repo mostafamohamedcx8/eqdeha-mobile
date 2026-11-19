@@ -1,4 +1,4 @@
-import type { Address, ApiItem, CustomerDetails, CustomerProfile, MapPlace, PointsSummary } from './types';
+import type { Address, ApiItem, CustomerDetails, CustomerProfile, MapPlace } from './types';
 
 export const meResponse: ApiItem<CustomerProfile> = {
   data: {
@@ -63,24 +63,3 @@ export const pinPlaceResponse: ApiItem<MapPlace> = {
 
 /** Sample pickup place for "اطلب أي حاجة" → "أحدد من الخريطة". */
 export const samplePickupPlace = 'كشك عم محمد – ناصية ش. النصر';
-
-export const pointsResponse: ApiItem<PointsSummary> = {
-  data: {
-    balance: 120,
-    goal: 1000,
-    rewardEgp: 20,
-    rules: [
-      { label: 'كل أوردر بيتسلّم', value: '+١٠ نقاط' },
-      { label: 'لما تقيّم المندوب', value: '+٢ نقطة' },
-      { label: 'هدايا من الإدارة في المواسم', value: 'حسب العرض' },
-    ],
-    history: [
-      { id: 1, title: 'أوردر #١٠٤٢', when: 'النهارده', points: 10 },
-      { id: 2, title: 'قيّمت المندوب', when: 'النهارده', points: 2 },
-      { id: 3, title: 'أوردر #١٠٤٠', when: 'أمس', points: 10 },
-    ],
-  },
-};
-
-/** Dev-only preview balances from the design's toggle (١٢٠ / ١٠٤٠). */
-export const POINTS_PREVIEW = [120, 1040] as const;

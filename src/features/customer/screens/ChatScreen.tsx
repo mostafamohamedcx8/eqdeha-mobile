@@ -1,62 +1,106 @@
-import { useEffect, useRef } from 'react';
-import { Pressable, StyleSheet, type ScrollViewInstance } from 'react-native';
+import { useLocalSearchParams } from 'expo-router';
+import { useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, type ScrollViewInstance } from 'react-native';
 
-import { PhoneCallIcon } from '@/components/icons';
-import { Avatar, ChatBubble, ChatComposer, ScreenContainer, TopBar } from '@/components/ui';
-import { useActiveOrder } from '@/store/activeOrder';
-import { useChat } from '@/store/chat';
-import { colors, radii, spacing } from '@/theme';
-import { orderNo } from '@/utils/format';
+import { AppText, Avatar, ChatBubble, ChatComposer, LinkText, ScreenContainer, TopBar } from '@/components/ui';
+import { chatRows } from '@/features/chat/chatView';
+import { useOrderChat } from '@/features/chat/useOrderChat';
+import { courierView, orderLabel, trackingSubtitle } from '@/features/orders/orderView';
+import { useCustomerOrder, useOrderIdParam } from '@/features/orders/useCustomerOrder';
+import { useSession } from '@/store/session';
+import { colors, fontSize, spacing } from '@/theme';
 import { goBack } from '@/utils/nav';
-import { callPhone } from '@/utils/phone';
 
-const THREAD = 'customer-1042' as const;
-
-/** 13-Chat with the courier. Sent messages / photos are added to the list. */
+/**
+ * 13-Chat (`?id=`) with the order's courier: history + live messages, photos, read receipts, "بيكتب…".
+ * No call button: the API never gives the customer the courier's phone.
+ */
 export default function ChatScreen() {
-  const { order, markChatRead } = useActiveOrder();
-  const thread = useChat((s) => s.threads[THREAD]);
-  const { setDraft, sendText, sendImage } = useChat();
+  const params = useLocalSearchParams<{ id?: string }>();
+  const id = useOrderIdParam(params.id);
+  const myId = useSession((s) => s.user?.id ?? null);
+  const { order } = useCustomerOrder(id, { poll: false });
+  const chat = useOrderChat(id, myId);
+  const [draft, setDraft] = useState('');
   const scroll = useRef<ScrollViewInstance>(null);
-  const c = order.courier;
+  const lastKey = useRef('');
 
-  useEffect(() => markChatRead(), [markChatRead]);
+  const c = order?.courier ? courierView(order.courier) : null;
+  const rows = chatRows(chat.messages, chat.pending, myId, chat.otherReadUpTo);
+  const newest = rows[rows.length - 1]?.message.id ?? '';
+
+  const send = () => {
+    chat.sendText(draft);
+    setDraft('');
+  };
 
   return (
     <ScreenContainer
       statusBar="light"
       scrollRef={scroll}
-      onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}
+      onContentSizeChange={() => {
+        // follow new messages, but stay put when older ones are loaded on top
+        if (newest !== lastKey.current) {
+          lastKey.current = newest;
+          scroll.current?.scrollToEnd({ animated: true });
+        }
+      }}
       header={
         <TopBar
-          title={`${c.firstName} – المندوب`}
+          title={c ? `${c.firstName} – المندوب` : 'الشات'}
           titleSize={17}
-          subtitle={`أوردر ${orderNo(order.id)} · في المحل دلوقتي`}
-          onBack={() => goBack('/tracking')}
-          paddingBottom={16}
-          leading={<Avatar initial={c.initial} bg={c.avatarBg} fg={c.avatarFg} size={44} fontSize={18} />}
-          end={
-            <Pressable onPress={() => callPhone(c.phone)} accessibilityRole="button" accessibilityLabel="اتصل بالمندوب" style={styles.call}>
-              <PhoneCallIcon color={colors.surface} />
-            </Pressable>
+          subtitle={
+            chat.otherTyping
+              ? 'بيكتب…'
+              : order
+                ? `أوردر ${orderLabel(order.orderNumber, order.id)} · ${trackingSubtitle(order)}`
+                : ''
           }
+          onBack={() => goBack({ pathname: '/tracking', params: { id: String(id ?? '') } })}
+          paddingBottom={16}
+          leading={c ? <Avatar initial={c.initial} uri={c.photo} bg={c.avatarBg} fg={c.avatarFg} size={44} fontSize={18} /> : undefined}
         />
       }
       footer={
         <ChatComposer
-          value={thread?.draft ?? ''}
-          onChangeText={(t) => setDraft(THREAD, t)}
-          onSend={() => sendText(THREAD, thread?.draft ?? '')}
-          onImage={(uri) => sendImage(THREAD, uri)}
+          value={draft}
+          onChangeText={(t) => {
+            setDraft(t);
+            if (t) chat.notifyTyping();
+          }}
+          onSend={send}
+          onImage={chat.sendImage}
         />
       }
       contentStyle={styles.list}>
-      {thread?.messages.map((m) => <ChatBubble key={m.id} message={m} />)}
+      {chat.loading ? <ActivityIndicator color={colors.primary} /> : null}
+      {chat.error && !rows.length ? (
+        <AppText size={fontSize.body2} color={colors.dangerText} center>
+          {chat.error}
+        </AppText>
+      ) : null}
+      {chat.hasMore ? (
+        chat.loadingOlder ? (
+          <ActivityIndicator color={colors.primary} />
+        ) : (
+          <LinkText weight="bold" size={fontSize.body2} style={styles.older} onPress={chat.loadOlder}>
+            رسايل أقدم
+          </LinkText>
+        )
+      ) : null}
+      {!chat.loading && !rows.length && !chat.error ? (
+        <AppText size={fontSize.body2} color={colors.textMuted} center>
+          ابدأ الكلام مع المندوب، وابعتله صورة لو محتاج.
+        </AppText>
+      ) : null}
+      {rows.map((r) => (
+        <ChatBubble key={r.message.id} message={r.message} onRetry={r.pending ? () => chat.retry(r.pending!) : undefined} />
+      ))}
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
   list: { padding: spacing.xxl, gap: spacing.ml },
-  call: { width: 46, height: 46, borderRadius: radii.input, backgroundColor: colors.success, alignItems: 'center', justifyContent: 'center' },
+  older: { alignSelf: 'center' },
 });

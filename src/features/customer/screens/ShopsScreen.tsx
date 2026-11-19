@@ -1,90 +1,134 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
-import { PinIcon } from '@/components/icons';
+import type { Shop } from '@/api/catalog';
 import { ShopCard } from '@/components/ShopCard';
-import { AppText, Button, ChipRow, FilterChip, ScreenContainer, SearchInput, TopBar } from '@/components/ui';
-import { categoriesResponse, DELIVERY, shopsResponse, streetsResponse } from '@/mocks/shops';
+import { AppText, Button, ChipRow, FilterChip, LinkText, ScreenContainer, SearchInput, TopBar } from '@/components/ui';
+import { useShops } from '@/features/shops/useShops';
+import { MAX_SHOPS } from '@/features/orders/limits';
+import { useCategories } from '@/store/categories';
 import { useOrderDraft } from '@/store/orderDraft';
-import { colors, fontSize, spacing } from '@/theme';
+import { colors, fontSize, radii, spacing } from '@/theme';
 import { showErrorPopup } from '@/utils/alert';
 import { ar } from '@/utils/format';
 import { goBack } from '@/utils/nav';
 
-const ALL = 'all';
+/** `?categoryId=` from Home; anything else (or missing) = all categories. */
+function parseCategoryId(v: string | undefined): number | undefined {
+  const n = Number(v);
+  return v && Number.isInteger(n) && n > 0 ? n : undefined;
+}
 
 /**
- * 06-Shops. Tapping a shop adds it to the order and opens 07-ShopOrder.
+ * 06-Shops, from GET /api/v1/shops, paged by 20. A category chip lists that category's shops; "الكل" lists
+ * every active category. The search box matches part of the shop name or street (on the server).
+ * Tapping a shop adds it to the order and opens 07-ShopOrder.
  * With `?pick=1` (from "ضيف محل تاني") it adds the shop and goes back.
  */
 export default function ShopsScreen() {
-  const params = useLocalSearchParams<{ category?: string; pick?: string }>();
-  const [cat, setCat] = useState(params.category ?? ALL);
-  const [street, setStreet] = useState(ALL);
+  const params = useLocalSearchParams<{ categoryId?: string; pick?: string }>();
+  const [categoryId, setCategoryId] = useState(() => parseCategoryId(params.categoryId));
   const [q, setQ] = useState('');
-  const draftShops = useOrderDraft((s) => s.shops);
-  const addShop = useOrderDraft((s) => s.addShop);
   const picking = params.pick === '1';
 
-  const shops = useMemo(() => {
-    const query = q.trim();
-    return shopsResponse.data.filter(
-      (s) => (cat === ALL || s.categoryId === cat) && (street === ALL || s.street === street) && (!query || s.name.includes(query)),
-    );
-  }, [cat, street, q]);
+  const categories = useCategories((s) => s.items);
+  const loadCategories = useCategories((s) => s.load);
+  const shops = useShops({ categoryId, q });
+  const draftShops = useOrderDraft((s) => s.shops);
+  const addShop = useOrderDraft((s) => s.addShop);
 
-  const open = (shopId: number) => {
-    if (!addShop(shopId)) {
-      showErrorPopup(`أقصى حاجة ${ar(DELIVERY.maxShops)} محلات في نفس الأوردر`, 'مينفعش تضيف محل تاني');
+  // Chips come from the same store as Home; refresh it when the screen is shown.
+  useFocusEffect(
+    useCallback(() => {
+      loadCategories();
+    }, [loadCategories]),
+  );
+
+  const colorOf = (shop: Shop) => categories?.find((c) => c.id === shop.categoryId)?.color;
+
+  const open = (shop: Shop) => {
+    if (!addShop(shop)) {
+      showErrorPopup(`أقصى حاجة ${ar(MAX_SHOPS)} محلات في نفس الأوردر`, 'مينفعش تضيف محل تاني');
       return;
     }
     if (picking) router.back();
     else router.push('/shop-order');
   };
 
+  const filtered = categoryId !== undefined || q.trim() !== '';
+
   return (
     <ScreenContainer
       statusBar="light"
+      onEndReached={shops.loadMore}
       header={
         <>
           <TopBar title={picking ? 'ضيف محل للأوردر' : 'المحلات'} onBack={() => goBack('/home')}>
-            <SearchInput value={q} onChangeText={setQ} placeholder="دوّر باسم المحل" />
+            <SearchInput value={q} onChangeText={setQ} placeholder="دوّر باسم المحل أو الشارع" />
           </TopBar>
           <View style={styles.filters}>
             <ChipRow>
-              <FilterChip label="الكل" selected={cat === ALL} onPress={() => setCat(ALL)} />
-              {categoriesResponse.data.map((c) => (
-                <FilterChip key={c.id} label={c.name} selected={cat === c.id} onPress={() => setCat(c.id)} />
-              ))}
-            </ChipRow>
-            <ChipRow leading={<PinIcon size={18} color={colors.textMuted} />}>
-              <FilterChip variant="street" label="كل الشوارع" selected={street === ALL} onPress={() => setStreet(ALL)} />
-              {streetsResponse.data.map((s) => (
-                <FilterChip key={s} variant="street" label={s} selected={street === s} onPress={() => setStreet(s)} />
+              <FilterChip label="الكل" selected={categoryId === undefined} onPress={() => setCategoryId(undefined)} />
+              {(categories ?? []).map((c) => (
+                <FilterChip key={c.id} label={c.name} selected={categoryId === c.id} onPress={() => setCategoryId(c.id)} />
               ))}
             </ChipRow>
           </View>
         </>
       }
       contentStyle={styles.list}>
-      <AppText size={fontSize.body2} color={colors.textMuted}>
-        {`${ar(shops.length)} محل في منطقتك`}
-      </AppText>
-      {shops.map((s) => (
-        <ShopCard key={s.id} shop={s} added={draftShops.some((d) => d.shopId === s.id)} onPress={() => open(s.id)} />
-      ))}
-      {shops.length === 0 ? (
-        <View style={styles.empty}>
-          <AppText size={fontSize.lg} weight="bold" center>
-            مفيش محلات بالفلتر ده
-          </AppText>
-          <AppText size={fontSize.body} color={colors.textMuted} center>
-            جرّب تغيّر النوع أو الشارع، أو اطلب أي حاجة والمندوب يدوّرلك
-          </AppText>
-          <Button title="اطلب أي حاجة" onPress={() => router.push('/any-order')} style={styles.emptyBtn} />
-        </View>
-      ) : null}
+      {shops.items === null ? (
+        shops.error ? (
+          <View style={styles.empty}>
+            <AppText size={fontSize.body} color={colors.textMuted} center>
+              {shops.error}
+            </AppText>
+            <LinkText weight="bold" size={fontSize.body} onPress={shops.reload}>
+              جرب تاني
+            </LinkText>
+          </View>
+        ) : (
+          // first load: grey cards in the list's shape
+          <View style={styles.skeletons} accessibilityLabel="بنحمّل المحلات">
+            {Array.from({ length: 5 }, (_, i) => (
+              <View key={i} style={styles.skeleton} />
+            ))}
+          </View>
+        )
+      ) : (
+        <>
+          <View style={styles.countRow}>
+            <AppText size={fontSize.body2} color={colors.textMuted}>
+              {`${ar(shops.totalItems)} محل في منطقتك`}
+            </AppText>
+            {shops.loading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
+          </View>
+          {shops.items.map((s) => (
+            <ShopCard
+              key={s.id}
+              shop={s}
+              color={colorOf(s)}
+              added={draftShops.some((d) => d.shopId === s.id)}
+              onPress={() => open(s)}
+            />
+          ))}
+          {shops.loadingMore ? <ActivityIndicator color={colors.primary} style={styles.more} /> : null}
+          {shops.items.length === 0 && !shops.loading ? (
+            <View style={styles.empty}>
+              <AppText size={fontSize.lg} weight="bold" center>
+                {filtered ? 'مفيش محلات بالبحث ده' : 'لسه مفيش محلات'}
+              </AppText>
+              <AppText size={fontSize.body} color={colors.textMuted} center>
+                {filtered
+                  ? 'جرّب كلمة تانية من اسم المحل أو الشارع، أو اطلب أي حاجة والمندوب يدوّرلك'
+                  : 'اطلب أي حاجة والمندوب يدوّرلك عليها'}
+              </AppText>
+              <Button title="اطلب أي حاجة" onPress={() => router.push('/any-order')} style={styles.emptyBtn} />
+            </View>
+          ) : null}
+        </>
+      )}
     </ScreenContainer>
   );
 }
@@ -99,6 +143,10 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.divider,
   },
   list: { paddingTop: spacing.xl, paddingHorizontal: spacing.xxl, paddingBottom: spacing.s24, gap: spacing.ml },
+  countRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  skeletons: { gap: spacing.ml },
+  skeleton: { height: 88, borderRadius: radii.card, backgroundColor: colors.divider },
+  more: { paddingVertical: spacing.lg },
   empty: { paddingVertical: 40, paddingHorizontal: spacing.xxl, gap: spacing.md, alignItems: 'center' },
   emptyBtn: { height: 44, marginTop: spacing.sm, borderRadius: 12 },
 });

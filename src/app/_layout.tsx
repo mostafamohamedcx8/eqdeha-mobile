@@ -6,6 +6,7 @@ import { I18nManager, Platform, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DirectionView } from '@/components/ui';
+import { RealtimeProvider } from '@/realtime/RealtimeProvider';
 import { colors, fontAssets } from '@/theme';
 
 // Arabic app: force RTL. In standalone/dev builds this sticks after the first
@@ -30,6 +31,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <DirectionView dir="rtl" style={styles.root}>
+        <RealtimeProvider />
         <Stack
           screenOptions={{
             headerShown: false,

@@ -10,7 +10,7 @@ import { BellIcon, GlobeIcon, HomeIcon, StarFilledIcon } from '@/components/icon
 import { AppText, Header, LinkText, ScreenContainer } from '@/components/ui';
 import { meResponse } from '@/mocks/customer';
 import { useCategories } from '@/store/categories';
-import { useUnreadCount } from '@/store/customer';
+import { useNotifications } from '@/store/notifications';
 import { usePoints } from '@/store/points';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { safeColor } from '@/utils/color';
@@ -97,14 +97,7 @@ function ShopCategories() {
         return (
           <Pressable
             key={c.id}
-            // categoryId = backend id. `category` (= icon key) keeps the Shops screen's mock filter working
-            // until that screen is connected to GET /api/v1/shops.
-            onPress={() =>
-              router.push({
-                pathname: '/shops',
-                params: c.iconKey ? { categoryId: String(c.id), category: c.iconKey } : { categoryId: String(c.id) },
-              })
-            }
+            onPress={() => router.push({ pathname: '/shops', params: { categoryId: String(c.id) } })}
             accessibilityRole="button"
             accessibilityLabel={c.name}
             style={styles.cat}>
@@ -124,8 +117,14 @@ function ShopCategories() {
 /** 05-Home (tab: الرئيسية) */
 export default function HomeScreen() {
   const me = meResponse.data;
-  const points = usePoints((s) => s.balance);
-  const unread = useUnreadCount();
+  const points = usePoints((s) => s.summary?.balance ?? 0);
+  const loadPoints = usePoints((s) => s.loadSummary);
+  useFocusEffect(
+    useCallback(() => {
+      loadPoints();
+    }, [loadPoints]),
+  );
+  const unread = useNotifications((s) => s.unreadCount);
 
   return (
     <ScreenContainer
@@ -171,7 +170,7 @@ export default function HomeScreen() {
       }
       contentStyle={styles.body}>
       <View style={styles.tiles}>
-        <Pressable onPress={() => router.push('/any-order')} style={[styles.tile, styles.tileYellow]} accessibilityRole="button">
+        <Pressable onPress={() => router.push({ pathname: '/any-order', params: { scope: 'outside' } })} style={[styles.tile, styles.tileYellow]} accessibilityRole="button">
           <View style={[styles.tileIcon, { backgroundColor: colors.accentSoft }]}>
             <GlobeIcon color={colors.primary} />
           </View>
@@ -184,7 +183,7 @@ export default function HomeScreen() {
             </AppText>
           </View>
         </Pressable>
-        <Pressable onPress={() => router.push('/any-order')} style={[styles.tile, styles.tileTeal]} accessibilityRole="button">
+        <Pressable onPress={() => router.push({ pathname: '/any-order', params: { scope: 'inside' } })} style={[styles.tile, styles.tileTeal]} accessibilityRole="button">
           <View style={[styles.tileIcon, { backgroundColor: colors.primaryLight }]}>
             <HomeIcon color={colors.accent} />
           </View>

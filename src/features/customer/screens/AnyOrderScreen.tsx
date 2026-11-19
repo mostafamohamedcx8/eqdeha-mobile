@@ -1,16 +1,19 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
+import { ApiError, errorMessage } from '@/api/client';
+import { createAnythingOrder, quoteAnything } from '@/api/orders';
 import { MapPinSolid, PinIcon } from '@/components/icons';
 import { AppText, Button, Card, FeeStepper, FooterBar, ScreenContainer, SectionTitle, TextArea, TopBar } from '@/components/ui';
-import { DELIVERY } from '@/mocks/shops';
+import { FEE_STEP } from '@/features/orders/limits';
 import { useOrderDraft } from '@/store/orderDraft';
 import { colors, fontSize, radii, spacing } from '@/theme';
-import { money } from '@/utils/format';
+import { showErrorPopup } from '@/utils/alert';
+import { ar, money } from '@/utils/format';
 import { goBack } from '@/utils/nav';
 
-import { ChoicePair, DeliveryAddressRow, PaymentChoice } from '../components/OrderFormParts';
+import { DeliveryAddressRow, PaymentChoice } from '../components/OrderFormParts';
 
 /** Dashed vertical line between the two route points. */
 function DashedLine() {
@@ -23,25 +26,107 @@ function DashedLine() {
   );
 }
 
-/** 08-AnyOrder: free-text order, optional pickup point, delivery point, offered fee (min 10). */
+/** "١٢٫٥ كم" */
+const km = (v: number) => `${ar(v.toFixed(1)).replace('.', '٫')} كم`;
+
+/**
+ * 08-AnyOrder: free-text order, pickup point (required by the backend), delivery point, offered fee inside the
+ * server's range (GET /orders/anything/quote). `?scope=inside` = "من داخل سكينة" (pickup must be in the area),
+ * `outside` (default) = "من أي مكان". Send → POST /orders/anything → 11-Offers.
+ */
 export default function AnyOrderScreen() {
+  const params = useLocalSearchParams<{ scope?: string }>();
   const d = useOrderDraft();
   const [submitted, setSubmitted] = useState(false);
-  const wishError = submitted && !d.wish.trim() ? 'اكتب عايز إيه الأول' : null;
+  const [sending, setSending] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ pickup?: string; dropoff?: string; wish?: string }>({});
+  const inside = d.scope === 'inside';
+  const { pickup, delivery, setRange, setScope } = d;
 
-  const send = () => {
+  useEffect(() => {
+    if (params.scope === 'inside' || params.scope === 'outside') setScope(params.scope);
+  }, [params.scope, setScope]);
+
+  // Fee range for these two points.
+  useEffect(() => {
+    if (!pickup || !delivery) {
+      setRange(null);
+      return;
+    }
+    let active = true;
+    quoteAnything(pickup, delivery)
+      .then((q) => {
+        if (!active) return;
+        setRange({ min: q.minFee, max: q.maxFee, distanceKm: q.distanceKm });
+        setQuoteError(null);
+      })
+      .catch((e) => {
+        if (!active) return;
+        setRange(null);
+        setQuoteError(errorMessage(e));
+      });
+    return () => {
+      active = false;
+    };
+  }, [pickup, delivery, setRange]);
+
+  const wishError = fieldErrors.wish ?? (submitted && !d.wish.trim() ? 'اكتب عايز إيه الأول' : null);
+  const pickupError = fieldErrors.pickup ?? (submitted && !pickup ? 'حدد هيجيبها منين على الخريطة' : null);
+  const dropoffError = fieldErrors.dropoff ?? (submitted && !delivery ? 'حدد مكان التوصيل على الخريطة' : null);
+
+  const send = async () => {
     setSubmitted(true);
-    if (!d.wish.trim()) return;
-    router.push('/offers');
+    setFieldErrors({});
+    if (!d.wish.trim() || !pickup || !delivery || d.offer == null || sending) return;
+    setSending(true);
+    try {
+      const created = await createAnythingOrder({
+        scope: d.scope,
+        description: d.wish.trim(),
+        pickup: { lat: pickup.lat, lng: pickup.lng, address: pickup.address || undefined },
+        dropoff: {
+          lat: delivery.lat,
+          lng: delivery.lng,
+          address: delivery.address,
+          building: delivery.building || undefined,
+          floor: delivery.floor || undefined,
+          apartment: delivery.apartment || undefined,
+          landmark: delivery.landmark || undefined,
+        },
+        customerFee: d.offer,
+        paymentMethod: d.payment,
+      });
+      d.reset();
+      router.replace({ pathname: '/offers', params: { id: String(created.id) } });
+    } catch (e) {
+      const f = e instanceof ApiError ? e.fieldErrors : {};
+      if (f.pickup || f.dropoff || f.description) setFieldErrors({ pickup: f.pickup, dropoff: f.dropoff, wish: f.description });
+      else showErrorPopup(errorMessage(e));
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
     <ScreenContainer
       statusBar="light"
-      header={<TopBar title="اطلب أي حاجة" subtitle="اكتب، حدد المكان، واعرض سعرك" onBack={() => goBack('/home')} />}
+      header={
+        <TopBar
+          title="اطلب أي حاجة"
+          subtitle={inside ? 'من داخل سكينة · اكتب، حدد المكان، واعرض سعرك' : 'من أي مكان · اكتب، حدد المكان، واعرض سعرك'}
+          onBack={() => goBack('/home')}
+        />
+      }
       footer={
         <FooterBar paddingTop={12} paddingBottom={28}>
-          <Button title="ابعت الطلب" weight="extrabold" endText={`${money(d.offer)} توصيل`} onPress={send} />
+          <Button
+            title="ابعت الطلب"
+            weight="extrabold"
+            endText={d.offer != null ? `${money(d.offer)} توصيل` : undefined}
+            onPress={send}
+            loading={sending}
+          />
         </FooterBar>
       }
       contentStyle={styles.body}>
@@ -51,6 +136,7 @@ export default function AnyOrderScreen() {
           rows={4}
           value={d.wish}
           onChangeText={d.setWish}
+          maxLength={500}
           accessibilityLabel="عايز إيه؟"
           placeholder="اكتب كل اللي محتاجه بالتفصيل، مثلاً: علبة سجاير وكيس شيبسي وزجاجة مية كبيرة، أو هات الشنطة من عند البواب"
           error={wishError}
@@ -64,36 +150,26 @@ export default function AnyOrderScreen() {
             <DashedLine />
           </View>
           <View style={[styles.flex, styles.legBody, styles.legPad]}>
-            <AppText size={fontSize.body} weight="bold">
-              هيجيبها منين؟{' '}
-              <AppText size={fontSize.sm} weight="semibold" color={colors.textMuted}>
-                (اختياري)
+            <SectionTitle>هيجيبها منين؟</SectionTitle>
+            <Pressable
+              onPress={() => router.push({ pathname: '/map-pick', params: { mode: 'start' } })}
+              accessibilityRole="button"
+              style={[styles.place, pickupError ? styles.placeError : null]}>
+              <PinIcon size={18} color={colors.primary} />
+              <AppText size={fontSize.body2} style={styles.flex} numberOfLines={1} color={pickup ? colors.text : colors.textMuted}>
+                {pickup ? pickup.address : 'حدد مكان الشراء على الخريطة'}
               </AppText>
-            </AppText>
-            <ChoicePair
-              value={d.pickupFrom}
-              onChange={d.setPickupFrom}
-              options={[
-                { value: 'any', label: 'سيبها للمندوب' },
-                { value: 'map', label: 'أحدد من الخريطة' },
-              ]}
-            />
-            {d.pickupFrom === 'map' ? (
-              <Pressable
-                onPress={() => router.push({ pathname: '/map-pick', params: { mode: 'start' } })}
-                accessibilityRole="button"
-                style={styles.place}>
-                <PinIcon size={18} color={colors.primary} />
-                <AppText size={fontSize.body2} style={styles.flex} numberOfLines={1}>
-                  {d.pickupPlace}
-                </AppText>
-                <AppText size={fontSize.sm} weight="bold" color={colors.primary}>
-                  غيّر
-                </AppText>
-              </Pressable>
+              <AppText size={fontSize.sm} weight="bold" color={colors.primary}>
+                {pickup ? 'غيّر' : 'حدد'}
+              </AppText>
+            </Pressable>
+            {pickupError ? (
+              <AppText size={fontSize.sm} color={colors.dangerText}>
+                {pickupError}
+              </AppText>
             ) : (
               <AppText size={fontSize.sm} color={colors.textMuted}>
-                المندوب هيجيبها من أقرب مكان فيه الحاجة
+                {inside ? 'لازم يكون جوه عزبة سكينة' : 'أي مكان، والتوصيل جوه عزبة سكينة'}
               </AppText>
             )}
           </View>
@@ -104,7 +180,7 @@ export default function AnyOrderScreen() {
           </View>
           <View style={[styles.flex, styles.legBody]}>
             <SectionTitle>توصل فين؟</SectionTitle>
-            <DeliveryAddressRow address={d.delivery} compact />
+            <DeliveryAddressRow address={delivery} compact error={dropoffError} />
           </View>
         </View>
       </Card>
@@ -112,11 +188,18 @@ export default function AnyOrderScreen() {
       <Card padding={spacing.xl} gap={spacing.ml}>
         <View>
           <SectionTitle>سعر التوصيل اللي تعرضه</SectionTitle>
-          <AppText size={fontSize.sm} lineHeight={1.6} color={colors.textMuted}>
-            المعتاد ١٥ ج لمكان واحد، وكل مكان زيادة +٥ ج. المندوب يقدر يوافق أو يرد عليك بسعر تاني.
+          <AppText size={fontSize.sm} lineHeight={1.6} color={quoteError ? colors.dangerText : colors.textMuted}>
+            {quoteError ??
+              (d.range
+                ? `المسافة حوالي ${km(d.range.distanceKm)}، فالسعر من ${money(d.range.min)} لـ ${money(d.range.max)}. المندوب يقدر يوافق أو يرد عليك بسعر تاني.`
+                : 'حدد مكان الشراء ومكان التوصيل عشان نحسبلك السعر المسموح.')}
           </AppText>
         </View>
-        <FeeStepper value={d.offer} onChange={d.changeOffer} min={DELIVERY.minOffer} max={DELIVERY.maxOffer} step={DELIVERY.offerStep} />
+        {d.range && d.offer != null ? (
+          <FeeStepper value={d.offer} onChange={d.changeOffer} min={d.range.min} max={d.range.max} step={FEE_STEP} />
+        ) : pickup && delivery && !quoteError ? (
+          <ActivityIndicator color={colors.primary} />
+        ) : null}
       </Card>
 
       <Card padding={spacing.xl} gap={spacing.md}>
@@ -146,5 +229,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.lg,
     backgroundColor: colors.background,
     borderRadius: radii.md,
+    borderWidth: 1,
+    borderColor: 'transparent',
   },
+  placeError: { borderColor: colors.danger },
 });

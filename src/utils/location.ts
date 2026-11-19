@@ -7,18 +7,21 @@ import type { MapPlace } from '@/mocks/types';
 
 import { showErrorPopup } from './alert';
 
-/** Current position, asking for permission first. null if refused / unavailable. */
-export async function getMyLocation(): Promise<LatLng | null> {
+/**
+ * Current position, asking for permission first. null if refused / unavailable.
+ * `silent` = no popup (the caller can do without it); `precise` = GPS accuracy (invoice photos, delivery).
+ */
+export async function getMyLocation({ silent = false, precise = false } = {}): Promise<LatLng | null> {
   const perm = await Location.requestForegroundPermissionsAsync();
   if (!perm.granted) {
-    showErrorPopup('افتح إذن الموقع من الإعدادات عشان نحدد مكانك.', 'محتاجين الموقع');
+    if (!silent) showErrorPopup('افتح إذن الموقع من الإعدادات عشان نحدد مكانك.', 'محتاجين الموقع');
     return null;
   }
   try {
-    const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+    const pos = await Location.getCurrentPositionAsync({ accuracy: precise ? Location.Accuracy.High : Location.Accuracy.Balanced });
     return { lat: pos.coords.latitude, lng: pos.coords.longitude };
   } catch {
-    showErrorPopup('مقدرناش نحدد مكانك دلوقتي، جرّب تاني أو حرّك الخريطة.');
+    if (!silent) showErrorPopup('مقدرناش نحدد مكانك دلوقتي، جرّب تاني.');
     return null;
   }
 }

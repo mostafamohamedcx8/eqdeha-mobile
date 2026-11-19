@@ -46,7 +46,7 @@ function MenuRow({ icon, label, value, onPress, last }: { icon: React.ReactNode;
 export default function AccountScreen() {
   const me = meResponse.data;
   const { details, saveDetails } = useCustomer();
-  const points = usePoints((s) => s.balance);
+  const points = usePoints((s) => s.summary?.balance ?? 0);
   const signOut = useSession((s) => s.signOut);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(details);

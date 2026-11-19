@@ -1,17 +1,16 @@
 import { StyleSheet, View } from 'react-native';
 
 import { AppText, Button, Card, StatusPill } from '@/components/ui';
-import { ORDER_STATUS_STYLE } from '@/mocks/orderHistory';
-import type { OrderAction, OrderHistoryItem } from '@/mocks/types';
+import { HISTORY_TONE_STYLE, type HistoryAction, type HistoryItem } from '@/features/orders/orderView';
 import { colors, fontSize, radii, spacing } from '@/theme';
-import { money, orderNo } from '@/utils/format';
+import { money } from '@/utils/format';
 
-type Props = { order: OrderHistoryItem; onAction: (a: OrderAction) => void };
+type Props = { order: HistoryItem; onAction: (a: HistoryAction) => void };
 
 /** One order in 20-Orders: icon, title, status, details, total + actions. */
 export function OrderCard({ order, onAction }: Props) {
-  const st = ORDER_STATUS_STYLE[order.status];
-  const glyph = order.status === 'cancelled' ? '×' : order.kind === 'anything' ? '؟' : 'م';
+  const st = HISTORY_TONE_STYLE[order.tone];
+  const glyph = order.tab === 'cancel' ? '×' : order.type === 'anything' ? '؟' : 'م';
   return (
     <Card padding={spacing.xl} gap={spacing.ml}>
       <View style={styles.head}>
@@ -25,12 +24,12 @@ export function OrderCard({ order, onAction }: Props) {
             {order.title}
           </AppText>
           <AppText size={fontSize.sm} color={colors.textMuted}>
-            {`أوردر ${orderNo(order.id)} · ${order.date}`}
+            {`أوردر ${order.number} · ${order.date}`}
           </AppText>
         </View>
-        <StatusPill label={order.statusLabel} tone={st.pill} />
+        <StatusPill label={order.statusLabel} tone={order.tone} />
       </View>
-      <AppText size={fontSize.body2} lineHeight={1.6} color={colors.textMuted}>
+      <AppText size={fontSize.body2} lineHeight={1.6} color={colors.textMuted} numberOfLines={3}>
         {order.detail}
       </AppText>
       <View style={styles.foot}>

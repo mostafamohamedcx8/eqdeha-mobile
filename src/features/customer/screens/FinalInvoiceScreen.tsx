@@ -1,7 +1,9 @@
-import { router } from 'expo-router';
-import { Fragment } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { Fragment, useEffect, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import { errorMessage } from '@/api/client';
+import { getFinalInvoice, type FinalInvoice, type PaymentMethod } from '@/api/orders';
 import {
   AppText,
   Button,
@@ -17,70 +19,124 @@ import {
   StatusPill,
   TopBar,
 } from '@/components/ui';
-import { finalItemName } from '@/mocks/orders';
-import { DELIVERY } from '@/mocks/shops';
-import { type FinalPayment, useActiveOrder } from '@/store/activeOrder';
+import { courierView, dateText, isDone, orderLabel, shopsWord, walletNumberText } from '@/features/orders/orderView';
+import { useCustomerOrder, useOrderIdParam } from '@/features/orders/useCustomerOrder';
 import { colors, fontSize, radii, spacing } from '@/theme';
-import { ar, money, orderNo } from '@/utils/format';
+import { ar, money } from '@/utils/format';
 import { goBack } from '@/utils/nav';
-import { copyText, formatLocalPhone } from '@/utils/phone';
+import { copyText } from '@/utils/phone';
 
-import { useOrderTotals } from '../orderTotals';
+/** Final invoice shows short item names (no notes in brackets). */
+const shortName = (name: string) => name.replace(/\s*\(.*\)\s*/, '');
 
-function shopsWord(n: number) {
-  if (n === 1) return 'محل واحد';
-  if (n === 2) return 'محلين';
-  return `${ar(n)} محلات`;
-}
-
-/** 15-FinalInvoice: all shops + delivery, then how you'll pay the courier. */
+/**
+ * 15-FinalInvoice (`?id=`): every shop invoice + delivery = what the customer pays the courier
+ * (GET /orders/{id}/final-invoice, items from /invoices). The payment choice here is only a reminder of how to pay.
+ */
 export default function FinalInvoiceScreen() {
-  const { order, invoices, goods, due } = useOrderTotals();
-  const { finalPayment, setFinalPayment } = useActiveOrder();
-  const transfer = finalPayment === 'transfer';
-  const c = order.courier;
-  const extra = Math.max(0, invoices.length - 1) * DELIVERY.perExtraShop;
-  const feeText = extra > 0 ? `${ar(DELIVERY.base)} + ${ar(extra)}` : ar(order.deliveryFee);
+  const params = useLocalSearchParams<{ id?: string }>();
+  const id = useOrderIdParam(params.id);
+  const { order, invoices, error } = useCustomerOrder(id, { withInvoices: true });
+  const [final, setFinal] = useState<FinalInvoice | null>(null);
+  const [finalError, setFinalError] = useState<string | null>(null);
+  const [pay, setPay] = useState<PaymentMethod | null>(null);
+  const back = () => goBack({ pathname: '/tracking', params: { id: String(id ?? '') } });
+  const invoiceKey = invoices.map((i) => `${i.id}:${i.total}`).join(',');
 
-  const methods: { id: FinalPayment; title: string; sub: string }[] = [
+  useEffect(() => {
+    if (id == null) return;
+    let active = true;
+    getFinalInvoice(id)
+      .then((f) => active && (setFinal(f), setFinalError(null)))
+      .catch((e) => active && setFinalError(errorMessage(e)));
+    return () => {
+      active = false;
+    };
+  }, [id, invoiceKey, order?.status]);
+
+  if (!order || !final) {
+    return (
+      <ScreenContainer statusBar="light" header={<TopBar title="الفاتورة النهائية" onBack={back} />} contentStyle={styles.body}>
+        {error || finalError ? (
+          <AppText size={fontSize.body} color={colors.dangerText} center>
+            {error ?? finalError}
+          </AppText>
+        ) : (
+          <ActivityIndicator color={colors.primary} />
+        )}
+      </ScreenContainer>
+    );
+  }
+
+  const method = pay ?? order.paidWith ?? order.paymentMethod;
+  const transfer = method === 'transfer';
+  const c = order.courier ? courierView(order.courier) : null;
+  const done = isDone(order.status);
+  const n = order.type === 'shops' ? order.stops.length : 1;
+  const due = final.total;
+
+  const methods: { id: PaymentMethod; title: string; sub: string }[] = [
     { id: 'cash', title: 'كاش للمندوب', sub: 'تدفع الفاتورة كلها وقت الاستلام' },
-    { id: 'transfer', title: 'تحويل لمحفظة المندوب', sub: `فودافون كاش أو إنستاباي على رقم ${c.firstName}` },
+    { id: 'transfer', title: 'تحويل لمحفظة المندوب', sub: c ? `فودافون كاش أو إنستاباي على رقم ${c.firstName}` : 'على محفظة المندوب' },
   ];
+
+  const footerAction = () => {
+    if (done && !order.ratedAt) router.push({ pathname: '/delivered', params: { id: String(order.id) } });
+    else back();
+  };
 
   return (
     <ScreenContainer
       statusBar="light"
-      header={<TopBar title="الفاتورة النهائية" subtitle={`أوردر ${orderNo(order.id)} · ${order.date}`} onBack={() => goBack('/tracking')} />}
+      header={
+        <TopBar
+          title="الفاتورة النهائية"
+          subtitle={`أوردر ${orderLabel(order.orderNumber, order.id)} · ${dateText(order.createdAt)}`}
+          onBack={back}
+        />
+      }
       footer={
         <FooterBar paddingTop={12} paddingBottom={28}>
-          <Button title={transfer ? 'حوّلت للمندوب' : 'تمام، هدفع كاش عند الاستلام'} weight="extrabold" onPress={() => router.push('/delivered')} />
+          <Button
+            title={done ? (order.ratedAt ? 'رجوع' : 'قيّم المندوب') : transfer ? 'حوّلت للمندوب' : 'تمام، هدفع كاش عند الاستلام'}
+            weight="extrabold"
+            onPress={footerAction}
+          />
         </FooterBar>
       }
       contentStyle={styles.body}>
       <Card padding={spacing.xxl} gap={spacing.md}>
-        {invoices.map((inv) => {
-          const total = inv.items.reduce((s, i) => s + i.price, 0);
+        {invoices.map((inv, i) => {
+          const stop = order.stops.find((s) => s.id === inv.stopId);
           return (
             <Fragment key={inv.id}>
               <View style={styles.shopHead}>
                 <AppText size={fontSize.md} weight="extrabold" color={colors.primary}>
-                  {`${ar(inv.index)}. ${inv.shopName}`}
+                  {inv.shopName ? `${ar(stop?.seq ?? i + 1)}. ${inv.shopName}` : 'طلبك'}
                 </AppText>
                 <StatusPill label="اتشترت" compact size={11} />
               </View>
-              {inv.items.map((it) => (
-                <InvoiceItemRow key={it.name} name={finalItemName(it.name)} price={it.price} muted />
+              {inv.items.map((it, k) => (
+                <InvoiceItemRow key={`${k}-${it.name}`} name={shortName(it.name)} price={it.price} muted />
               ))}
-              <KeyValueRow label="إجمالي المحل" value={money(total)} weight="bold" />
+              <KeyValueRow label={inv.shopName ? 'إجمالي المحل' : 'الإجمالي'} value={money(inv.total)} weight="bold" />
               <DashedDivider style={styles.dashed} />
             </Fragment>
           );
         })}
-        <KeyValueRow label="تمن الحاجات" value={money(goods)} color={colors.textMuted} />
-        <KeyValueRow label={`التوصيل (${shopsWord(invoices.length)}: ${feeText})`} value={money(order.deliveryFee)} color={colors.textMuted} />
+        {!final.complete ? (
+          <AppText size={fontSize.sm} color={colors.textMuted}>
+            {`لسه ${final.invoices.length ? 'في فواتير جاية' : 'مفيش فواتير'} — الإجمالي بيتحدّث أول ما المندوب يشتري.`}
+          </AppText>
+        ) : null}
+        <KeyValueRow label="تمن الحاجات" value={money(final.itemsTotal)} color={colors.textMuted} />
+        <KeyValueRow label={order.type === 'shops' ? `التوصيل (${shopsWord(n)})` : 'التوصيل'} value={money(final.deliveryFee)} color={colors.textMuted} />
+        {final.pointsDiscount > 0 ? (
+          <KeyValueRow label="خصم النقاط (من التوصيل)" value={`−${money(final.pointsDiscount)}`} color={colors.successText} valueColor={colors.successText} />
+        ) : null}
         <View style={styles.due}>
           <AppText size={fontSize.lg} weight="extrabold">
-            المطلوب
+            {done ? 'اتدفع' : 'المطلوب'}
           </AppText>
           <AppText size={fontSize.h1} weight="extrabold" color={colors.primary}>
             {money(due)}
@@ -88,52 +144,58 @@ export default function FinalInvoiceScreen() {
         </View>
       </Card>
 
-      <Card padding={spacing.xl} gap={spacing.ml}>
-        <SectionTitle>هتدفع إزاي؟</SectionTitle>
-        {methods.map((m) => (
-          <RadioCard key={m.id} title={m.title} subtitle={m.sub} selected={finalPayment === m.id} onPress={() => setFinalPayment(m.id)} />
-        ))}
-        {transfer ? (
-          <View style={styles.transfer}>
-            <AppText size={fontSize.body2} lineHeight={1.6}>
-              {'حوّل '}
-              <AppText size={fontSize.body2} weight="bold">
-                {money(due)}
+      {done ? null : (
+        <Card padding={spacing.xl} gap={spacing.ml}>
+          <SectionTitle>هتدفع إزاي؟</SectionTitle>
+          {methods.map((m) => (
+            <RadioCard key={m.id} title={m.title} subtitle={m.sub} selected={method === m.id} onPress={() => setPay(m.id)} />
+          ))}
+          {transfer && c?.wallet ? (
+            <View style={styles.transfer}>
+              <AppText size={fontSize.body2} lineHeight={1.6}>
+                {'حوّل '}
+                <AppText size={fontSize.body2} weight="bold">
+                  {money(due)}
+                </AppText>
+                {` للمندوب ${c.firstName} على محفظته:`}
               </AppText>
-              {` للمندوب ${c.firstName} على محفظته:`}
-            </AppText>
-            <View style={styles.wallet}>
-              <View style={[styles.walletBadge, c.wallet.type === 'instapay' && styles.walletBadgeIp]}>
-                <AppText size={fontSize.body2} weight="extrabold" color={c.wallet.type === 'instapay' ? colors.primary : colors.dangerText}>
-                  {c.wallet.type === 'instapay' ? 'IP' : 'VC'}
-                </AppText>
+              <View style={styles.wallet}>
+                <View style={[styles.walletBadge, c.wallet.type === 'instapay' && styles.walletBadgeIp]}>
+                  <AppText size={fontSize.body2} weight="extrabold" color={c.wallet.type === 'instapay' ? colors.primary : colors.dangerText}>
+                    {c.wallet.type === 'instapay' ? 'IP' : 'VC'}
+                  </AppText>
+                </View>
+                <View style={styles.flex}>
+                  <AppText size={fontSize.sm} color={colors.textMuted}>
+                    {`${c.wallet.label} · ${c.name}`}
+                  </AppText>
+                  <AppText size={fontSize.lg} weight="extrabold" style={styles.ltr}>
+                    {walletNumberText(c.wallet.number)}
+                  </AppText>
+                </View>
+                <Button
+                  variant="secondary"
+                  title="نسخ"
+                  textSize={12}
+                  textColor={colors.primary}
+                  onPress={() => copyText(c.wallet!.number, 'رقم المحفظة')}
+                  style={styles.copy}
+                />
               </View>
-              <View style={styles.flex}>
-                <AppText size={fontSize.sm} color={colors.textMuted}>
-                  {`${c.wallet.label} · ${c.name}`}
-                </AppText>
-                <AppText size={fontSize.lg} weight="extrabold" style={styles.ltr}>
-                  {formatLocalPhone(c.wallet.number)}
-                </AppText>
-              </View>
-              <Button
-                variant="secondary"
-                title="نسخ"
-                textSize={12}
-                textColor={colors.primary}
-                onPress={() => copyText(c.wallet.number, 'رقم المحفظة')}
-                style={styles.copy}
-              />
+              <LinkText
+                weight="bold"
+                size={fontSize.body2}
+                style={styles.start}
+                onPress={() => router.push({ pathname: '/chat', params: { id: String(order.id) } })}>
+                ابعتله سكرين التحويل في الشات
+              </LinkText>
+              <AppText size={fontSize.sm} color={colors.textMuted}>
+                الفلوس بتروح للمندوب مباشرة، والتطبيق مالوش دعوة بيها.
+              </AppText>
             </View>
-            <LinkText weight="bold" size={fontSize.body2} style={styles.start} onPress={() => router.push('/chat')}>
-              ابعتله سكرين التحويل في الشات
-            </LinkText>
-            <AppText size={fontSize.sm} color={colors.textMuted}>
-              الفلوس بتروح للمندوب مباشرة، والتطبيق مالوش دعوة بيها.
-            </AppText>
-          </View>
-        ) : null}
-      </Card>
+          ) : null}
+        </Card>
+      )}
     </ScreenContainer>
   );
 }

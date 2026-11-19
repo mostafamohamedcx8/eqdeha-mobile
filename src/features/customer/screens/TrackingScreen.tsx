@@ -1,12 +1,14 @@
-import { router } from 'expo-router';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
+import { errorMessage } from '@/api/client';
+import { cancelOrder, type CustomerOrder, type Invoice } from '@/api/orders';
 import { LockIcon, ReceiptIcon } from '@/components/icons';
 import {
   AppText,
   Button,
   Card,
-  DevSwitch,
   Divider,
   KeyValueRow,
   LinkText,
@@ -17,68 +19,126 @@ import {
   StatusStepper,
   TopBar,
 } from '@/components/ui';
-import { invoicesResponse } from '@/mocks/orders';
-import { shopById } from '@/mocks/shops';
-import { type TrackingStage, useActiveOrder } from '@/store/activeOrder';
-import { useOrderDraft } from '@/store/orderDraft';
+import { courierView, isDone, isEnded, kmAway, orderLabel, timeText, trackingSteps, trackingSubtitle, walletNumberText } from '@/features/orders/orderView';
+import { useCustomerOrder, useOrderIdParam } from '@/features/orders/useCustomerOrder';
+import { useUnreadCount } from '@/features/chat/useUnreadCount';
+import { DEST, type LocationMessage, useSocketEvent } from '@/realtime/socket';
+import { useSession } from '@/store/session';
 import { colors, fontSize, radii, spacing } from '@/theme';
-import { confirmAction, showInfo } from '@/utils/alert';
-import { ar, money, orderNo } from '@/utils/format';
+import { confirmAction, showErrorPopup, showInfo } from '@/utils/alert';
+import { ar, money } from '@/utils/format';
 import { resetTo } from '@/utils/nav';
-import { formatLocalPhone } from '@/utils/phone';
 
 import { CourierCard } from '../components/CourierCard';
 
-/** 12-Tracking. Dev switch previews "before / after the first invoice". */
+const CANCELLABLE = ['new', 'accepted', 'to_shop', 'buying'];
+
+/** 12-Tracking (`?id=`): live order status (re-read every 5 s), invoices as they arrive, cancel before the first invoice. */
 export default function TrackingScreen() {
-  const { order, stage, setStage, reset } = useActiveOrder();
-  const resetDraft = useOrderDraft((s) => s.reset);
-  const after = stage === 'after';
-  const current = after ? 2 : 1;
-  const firstInvoice = invoicesResponse.data[0];
-  const firstTotal = firstInvoice.items.reduce((s, i) => s + i.price, 0);
+  const params = useLocalSearchParams<{ id?: string }>();
+  const id = useOrderIdParam(params.id);
+  const { order, invoices, error, setOrder } = useCustomerOrder(id, { withInvoices: true });
+  const [cancelling, setCancelling] = useState(false);
+  /** courier's live position (WebSocket, while a courier works on the order) */
+  const [where, setWhere] = useState<LocationMessage | null>(null);
+  const tracked = !!order?.courier && order.status !== 'new' && !isDone(order.status) && !isEnded(order.status);
+  useSocketEvent<LocationMessage>(tracked && order ? DEST.location(order.id) : null, setWhere);
+  const myId = useSession((s) => s.user?.id ?? null);
+  const unread = useUnreadCount(id, myId, !!order?.courier);
+
+  // Leave the screen when the order moves somewhere it doesn't show.
+  useEffect(() => {
+    if (!order) return;
+    if (order.status === 'new' && order.type === 'anything') {
+      router.replace({ pathname: '/offers', params: { id: String(order.id) } });
+    } else if (isDone(order.status)) {
+      router.replace({ pathname: order.ratedAt ? '/final-invoice' : '/delivered', params: { id: String(order.id) } });
+    }
+  }, [order]);
+
+  if (id == null) {
+    return (
+      <ScreenContainer statusBar="light" header={<TopBar title="متابعة الأوردر" onBack={() => resetTo('/home')} />} contentStyle={styles.body}>
+        <AppText size={fontSize.body} color={colors.textMuted} center>
+          مفيش أوردر مفتوح دلوقتي. تقدر تشوف طلباتك من &quot;طلباتي&quot;.
+        </AppText>
+        <Button title="طلباتي" onPress={() => resetTo('/orders')} />
+      </ScreenContainer>
+    );
+  }
+
+  if (!order) {
+    return (
+      <ScreenContainer statusBar="light" header={<TopBar title="متابعة الأوردر" onBack={() => resetTo('/home')} />} contentStyle={styles.body}>
+        {error ? (
+          <AppText size={fontSize.body} color={colors.dangerText} center>
+            {error}
+          </AppText>
+        ) : (
+          <ActivityIndicator color={colors.primary} />
+        )}
+      </ScreenContainer>
+    );
+  }
 
   const cancel = () =>
-    confirmAction('إلغاء الأوردر', 'متأكد إنك عايز تلغي الأوردر؟', 'إلغاء الأوردر', () => {
-      reset();
-      resetDraft();
-      resetTo('/home');
+    confirmAction('إلغاء الأوردر', 'متأكد إنك عايز تلغي الأوردر؟', 'إلغاء الأوردر', async () => {
+      setCancelling(true);
+      try {
+        setOrder(await cancelOrder(order.id));
+        resetTo('/home');
+      } catch (e) {
+        showErrorPopup(errorMessage(e));
+      } finally {
+        setCancelling(false);
+      }
     });
+
+  const { steps, current } = trackingSteps(order);
+  const latest = [...invoices].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const ended = isEnded(order.status);
+  const canCancel = CANCELLABLE.includes(order.status) && invoices.length === 0;
+  const courier = order.courier ? courierView(order.courier) : null;
 
   return (
     <ScreenContainer
       statusBar="light"
       header={
         <TopBar
-          title={`أوردر ${orderNo(order.id)}`}
-          subtitle={after ? 'المندوب بيشتري من المحلات' : 'المندوب في الطريق للمحل'}
+          title={`أوردر ${orderLabel(order.orderNumber, order.id)}`}
+          subtitle={trackingSubtitle(order)}
           onBack={() => resetTo('/home')}
           radius={radii.header}
           paddingBottom={20}>
-          <CourierCard courier={order.courier} unread={order.unreadMessages} />
+          {courier ? (
+            <CourierCard courier={courier} unread={unread} orderId={order.id} />
+          ) : !ended ? (
+            <View style={styles.searching}>
+              <ActivityIndicator color={colors.primary} />
+              <AppText size={fontSize.body} weight="bold" style={styles.flex}>
+                طلبك اتبعت للمناديب القريبين، أول ما حد يقبله هيظهر هنا
+              </AppText>
+            </View>
+          ) : null}
         </TopBar>
       }
       contentStyle={styles.body}>
-      <DevSwitch<TrackingStage>
-        value={stage}
-        onChange={setStage}
-        options={[
-          { value: 'before', label: 'قبل أي فاتورة' },
-          { value: 'after', label: 'بعد أول فاتورة' },
-        ]}
-      />
+      {ended ? <EndedNotice order={order} /> : null}
 
-      {after ? (
-        <Pressable onPress={() => router.push({ pathname: '/invoice', params: { shop: String(firstInvoice.shopId) } })} accessibilityRole="button" style={styles.invoiceBanner}>
+      {latest && !ended ? (
+        <Pressable
+          onPress={() => router.push({ pathname: '/invoice', params: { id: String(order.id), invoice: String(latest.id) } })}
+          accessibilityRole="button"
+          style={styles.invoiceBanner}>
           <View style={styles.invoiceIcon}>
             <ReceiptIcon color={colors.accentText} />
           </View>
           <View style={styles.flex}>
             <AppText size={fontSize.md} weight="extrabold" color={colors.accentText}>
-              {`فاتورة جديدة من ${firstInvoice.shopName}`}
+              {latest.shopName ? `فاتورة جديدة من ${latest.shopName}` : 'فاتورة طلبك وصلت'}
             </AppText>
             <AppText size={fontSize.body2} color={colors.warningText}>
-              {`${money(firstTotal)} · المندوب اشترى أول حاجة`}
+              {`${money(latest.total)} · ${invoices.length === 1 ? 'المندوب اشترى أول حاجة' : `${ar(invoices.length)} فواتير لحد دلوقتي`}`}
             </AppText>
           </View>
           <AppText size={fontSize.body2} weight="extrabold" color={colors.accentText}>
@@ -87,37 +147,61 @@ export default function TrackingScreen() {
         </Pressable>
       ) : null}
 
-      <Card padding={spacing.xxl} gap={0}>
-        <StatusStepper current={current} steps={order.steps.map((s) => ({ title: s.title, subtitle: after && s.subtitleAfter ? s.subtitleAfter : s.subtitle }))} />
-      </Card>
+      {!ended ? (
+        <Card padding={spacing.xxl} gap={spacing.lg}>
+          {tracked && where ? (
+            <AppText size={fontSize.body2} weight="bold" color={colors.primary}>
+              {`المندوب على بعد ${kmAway(where, order.dropoff)} منك · ${timeText(where.at)}`}
+            </AppText>
+          ) : null}
+          <StatusStepper current={current} steps={steps} />
+        </Card>
+      ) : null}
 
       <Card padding={spacing.xl} gap={spacing.ml}>
-        <SectionTitle>المحلات في الأوردر</SectionTitle>
-        {order.shopIds.map((id, i) => {
-          const invoiced = after && id === firstInvoice.shopId;
-          return (
-            <KeyValueRow
-              key={id}
-              label={`${ar(i + 1)}. ${shopById(id)?.name ?? ''}`}
-              value={<StatusPill label={invoiced ? 'الفاتورة وصلت' : 'لسه'} tone={invoiced ? 'warning' : 'neutral'} />}
-            />
-          );
-        })}
+        <SectionTitle>{order.type === 'shops' ? 'المحلات في الأوردر' : 'طلبك'}</SectionTitle>
+        <OrderLines order={order} invoices={invoices} />
         <Divider />
-        <KeyValueRow label="التوصيل" value={money(order.deliveryFee)} color={colors.textMuted} valueColor={colors.text} valueWeight="bold" />
-        <KeyValueRow label="الدفع" value="للمندوب: كاش أو تحويل" color={colors.textMuted} valueColor={colors.text} valueWeight="bold" />
         <KeyValueRow
-          label="محفظة المندوب"
+          label="التوصيل"
+          value={money(order.deliveryFee ?? order.customerFee ?? order.minFee ?? 0)}
           color={colors.textMuted}
-          value={
-            <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
-              {`${order.courier.wallet.label} ${formatLocalPhone(order.courier.wallet.number)}`}
-            </AppText>
-          }
+          valueColor={colors.text}
+          valueWeight="bold"
         />
+        <KeyValueRow
+          label="الدفع"
+          value={order.paymentMethod === 'transfer' ? 'للمندوب: تحويل' : 'للمندوب: كاش'}
+          color={colors.textMuted}
+          valueColor={colors.text}
+          valueWeight="bold"
+        />
+        {courier?.wallet ? (
+          <KeyValueRow
+            label="محفظة المندوب"
+            color={colors.textMuted}
+            value={
+              <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
+                {`${courier.wallet.label} ${walletNumberText(courier.wallet.number)}`}
+              </AppText>
+            }
+          />
+        ) : null}
+        {invoices.length ? (
+          <LinkText weight="bold" size={fontSize.body2} onPress={() => router.push({ pathname: '/final-invoice', params: { id: String(order.id) } })}>
+            شوف الفاتورة النهائية لحد دلوقتي
+          </LinkText>
+        ) : null}
       </Card>
 
-      {after ? (
+      {ended ? null : canCancel ? (
+        <>
+          <Button variant="danger" title="إلغاء الأوردر" onPress={cancel} loading={cancelling} style={styles.cancel} />
+          <AppText size={fontSize.sm} color={colors.textMuted} center>
+            تقدر تلغي لحد ما المندوب يعمل أول فاتورة. المندوب يقدر يلغي لحد ما يستلم الحاجة من المحل، وساعتها طلبك بيرجع لباقي المناديب أوتوماتيك.
+          </AppText>
+        </>
+      ) : (
         <Notice tone="neutral" icon={<LockIcon size={20} color={colors.textMuted} strokeWidth={2} />}>
           <AppText size={fontSize.body2} lineHeight={1.6} color={colors.textMuted}>
             مينفعش تلغي دلوقتي لأن المندوب اشترى أول حاجة. لو في مشكلة كلّم المندوب أو{' '}
@@ -127,21 +211,59 @@ export default function TrackingScreen() {
             .
           </AppText>
         </Notice>
-      ) : (
-        <>
-          <Button variant="danger" title="إلغاء الأوردر" onPress={cancel} style={styles.cancel} />
-          <AppText size={fontSize.sm} color={colors.textMuted} center>
-            تقدر تلغي لحد ما المندوب يعمل أول فاتورة. المندوب يقدر يلغي لحد ما يستلم الحاجة من المحل، وساعتها طلبك بيرجع لباقي المناديب أوتوماتيك.
-          </AppText>
-        </>
       )}
     </ScreenContainer>
+  );
+}
+
+/** Shops (with their invoice state), or the "anything" request. */
+function OrderLines({ order, invoices }: { order: CustomerOrder; invoices: Invoice[] }) {
+  if (order.type === 'anything') {
+    const done = invoices.length > 0;
+    return (
+      <KeyValueRow
+        label={order.description ?? ''}
+        value={<StatusPill label={done ? 'الفاتورة وصلت' : 'لسه'} tone={done ? 'warning' : 'neutral'} />}
+      />
+    );
+  }
+  return (
+    <>
+      {order.stops.map((s) => {
+        const invoiced = invoices.some((i) => i.stopId === s.id);
+        return (
+          <KeyValueRow
+            key={s.id}
+            label={`${ar(s.seq)}. ${s.shopName}`}
+            value={<StatusPill label={invoiced ? 'الفاتورة وصلت' : 'لسه'} tone={invoiced ? 'warning' : 'neutral'} />}
+          />
+        );
+      })}
+    </>
+  );
+}
+
+function EndedNotice({ order }: { order: CustomerOrder }) {
+  const text =
+    order.status === 'expired'
+      ? 'محدش من المناديب قبل الأوردر في الوقت ده. تقدر تطلب تاني.'
+      : order.cancelledBy === 'customer'
+        ? 'إنت لغيت الأوردر ده.'
+        : `الأوردر اتلغى${order.cancelReason ? ` · السبب: ${order.cancelReason}` : ''}.`;
+  return (
+    <Card padding={spacing.xl} gap={spacing.ml}>
+      <AppText size={fontSize.body} lineHeight={1.6}>
+        {text}
+      </AppText>
+      <Button title="اطلب تاني" onPress={() => resetTo('/home')} />
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   body: { padding: spacing.xxl, gap: spacing.lg },
+  searching: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, padding: spacing.lg, backgroundColor: colors.surface, borderRadius: radii.card },
   invoiceBanner: {
     flexDirection: 'row',
     alignItems: 'center',
