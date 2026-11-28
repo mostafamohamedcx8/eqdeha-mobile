@@ -13,16 +13,18 @@ type Props = {
   height: number;
   width?: number;
   iconSize?: number;
+  /** cover = fill the box (crops); contain = the whole photo (invoices, chat). */
+  fit?: 'cover' | 'contain';
   children?: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 };
 
 /** Photo box: a picked/sent image, or the design's "صورة ..." placeholder. */
-export function PhotoPlaceholder({ uri, caption, height, width, iconSize = 40, children, style }: Props) {
+export function PhotoPlaceholder({ uri, caption, height, width, iconSize = 40, fit = 'cover', children, style }: Props) {
   return (
     <View style={[styles.box, { height, width }, style]}>
       {uri && uri !== 'placeholder' ? (
-        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="cover" />
+        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit={fit} />
       ) : (
         <>
           <ImageIcon size={iconSize} color={colors.photoIcon} strokeWidth={1.6} />

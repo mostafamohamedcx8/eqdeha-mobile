@@ -84,7 +84,7 @@ export function ChatBubble({
   const meta = <BubbleMeta message={message} mine={mine} />;
   const bubble = message.image ? (
     <View style={[styles.bubble, styles.photoBubble, mine ? styles.mine : styles.theirs, failed && styles.failed]}>
-      <PhotoPlaceholder uri={message.image} caption={message.imageCaption} width={220} height={150} iconSize={36} />
+      <PhotoPlaceholder uri={message.image} caption={message.imageCaption} width={220} height={220} iconSize={36} fit="contain" />
       {message.text ? (
         <AppText size={15} lineHeight={1.6} color={fg} style={styles.photoText}>
           {message.text}

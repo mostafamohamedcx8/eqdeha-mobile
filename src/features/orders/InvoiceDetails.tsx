@@ -36,7 +36,7 @@ export function InvoiceDetails({ inv, replaced }: { inv: Invoice; replaced?: boo
       <Card padding={spacing.ml} gap={spacing.md}>
         {inv.photoUrl ? (
           <Pressable onPress={() => setPhotoOpen(true)} accessibilityRole="button" accessibilityLabel="كبّر صورة الحاجة">
-            <PhotoPlaceholder height={170} uri={fileUrl(inv.photoUrl) ?? undefined} caption="صورة الحاجة قدام المحل">
+            <PhotoPlaceholder height={170} fit="contain" uri={fileUrl(inv.photoUrl) ?? undefined} caption="صورة الحاجة قدام المحل">
               <View style={styles.stamp}>
                 <CheckIcon size={12} color={colors.success} strokeWidth={3} />
                 <AppText size={11} color={colors.surface}>
@@ -84,6 +84,7 @@ export function InvoiceDetails({ inv, replaced }: { inv: Invoice; replaced?: boo
         <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="اقفل">
           <PhotoPlaceholder
             height={420}
+            fit="contain"
             uri={fileUrl(zoomed) ?? undefined}
             caption={paperOpen ? 'صورة الفاتورة الورقية' : 'صورة الحاجة قدام المحل'}
             style={styles.zoomed}
