@@ -22,7 +22,8 @@
       "package": "com.eqdeha.app",
       "permissions": [
         "android.permission.ACCESS_COARSE_LOCATION",
-        "android.permission.ACCESS_FINE_LOCATION"
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.RECORD_AUDIO"
       ],
       "googleServicesFile": "./google-services.json"
     },
@@ -45,7 +46,7 @@
         {
           "photosPermission": "التطبيق محتاج يوصل لصورك عشان تختار صورتك الشخصية وصور البطاقة والعربية.",
           "cameraPermission": "التطبيق محتاج الكاميرا عشان تصوّر نفسك والبطاقة والعربية.",
-          "microphonePermission": false
+          "microphonePermission": "التطبيق محتاج المايك عشان تسجّل طلبك صوت للمندوب."
         }
       ],
       "expo-font",
