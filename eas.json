@@ -11,10 +11,14 @@
     },
     "preview": {
       "distribution": "internal",
+      "environment": "production",
+      "env": { "EXPO_PUBLIC_API_URL": "https://tayer.cc/backend" },
       "android": { "buildType": "apk" }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "environment": "production",
+      "env": { "EXPO_PUBLIC_API_URL": "https://tayer.cc/backend" }
     }
   },
   "submit": {
