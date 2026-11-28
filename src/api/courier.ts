@@ -1,7 +1,7 @@
 import type { PageResponse } from './catalog';
 import { api } from './client';
 import { appendImage, multipart } from './multipart';
-import type { FinalInvoice, Invoice, OrderScope, OrderStatus, OrderStop, PaymentMethod } from './orders';
+import type { FinalInvoice, Invoice, OrderScope, OrderStatus, OrderStop, PaymentMethod, VoiceNote } from './orders';
 
 /*
  * Courier endpoints (/api/v1/courier/**) — mirrors the backend CourierDtos / OrderDtos.
@@ -36,14 +36,24 @@ export type CourierMe = {
 export type FeedItem = {
   id: number;
   orderNumber: string;
-  type: 'shops' | 'anything';
+  type: 'shops' | 'anything' | 'anywhere';
   scope: OrderScope | null;
   description: string | null;
+  /** anything / anywhere: the customer recorded the description; null = text only */
+  voiceNote: VoiceNote | null;
   stops: OrderStop[];
   closedWarning: boolean;
   pickupAddress: string | null;
+  /** "order anywhere" bought in a listed area: its name (null for a map point / other types) */
+  areaName?: string | null;
   dropoffAddress: string;
-  /** pickup → dropoff (anything) */
+  /** false = text-only delivery address: no map point, no distance to the customer */
+  dropoffHasLocation: boolean;
+  /** shops orders outside the service area: road km outside (the fee is then negotiable); null inside */
+  outsideKm: number | null;
+  /** anything orders: how many places to buy from */
+  placesCount: number | null;
+  /** "from anywhere": whole road km pickup → dropoff the price range is made of (fixed when the order was placed) */
   distanceKm: number | null;
   /** straight line from my last location to the first shop / pickup; null when unknown */
   distanceFromMeKm: number | null;
@@ -55,7 +65,18 @@ export type FeedItem = {
   paymentMethod: PaymentMethod;
   commissionRate: number;
   myCommission: number;
-  myOffer: { id: number; price: number; status: string; expiresAt: string } | null;
+  /** fee − myCommission: what I keep */
+  myEarnings: number;
+  /** my pending offer; placesCount = I said the order needs this many places ("order anything") */
+  myOffer: { id: number; price: number; placesCount?: number | null; status: string; expiresAt: string } | null;
+  /** "order anything": prices for the places stepper (fee = base + extraPlaceFee × (n − 1) + outside) */
+  placesPricing?: { baseFee: number; extraPlaceFee: number; outsideKmFee: number; maxPlaces: number } | null;
+  /** anything / anywhere: where to buy, the FULL text the customer typed (+ the map point for "from anywhere") */
+  pickup?: CourierOrder['pickup'];
+  /** the FULL delivery address as the customer entered it (street, building, floor, apartment, landmark) */
+  dropoff?: CourierOrder['dropoff'];
+  /** EGP between two prices on my offer stepper (server config fee_step) */
+  feeStep?: number;
   createdAt: string;
   expiresAt: string;
 };
@@ -64,23 +85,29 @@ export type FeedItem = {
 export type CourierOrder = {
   id: number;
   orderNumber: string;
-  type: 'shops' | 'anything';
+  type: 'shops' | 'anything' | 'anywhere';
   scope: OrderScope | null;
   status: OrderStatus;
   description: string | null;
+  /** anything / anywhere: the customer recorded the description; null = text only */
+  voiceNote: VoiceNote | null;
   stops: OrderStop[];
   closedWarning: boolean;
-  pickup: { lat: number; lng: number; address: string | null } | null;
+  /** anything orders: where to buy — text only (lat/lng null): no map button */
+  /** where the courier buys. "order anywhere": a listed area (areaId + areaName) or a map point (lat/lng); address = the detailed text */
+  pickup: { lat: number | null; lng: number | null; address: string | null; areaId?: string | null; areaName?: string | null } | null;
   dropoff: {
-    lat: number;
-    lng: number;
+    /** null = text-only address: find it from the text + chat */
+    lat: number | null;
+    lng: number | null;
     address: string;
     building: string | null;
     floor: string | null;
     apartment: string | null;
     landmark: string | null;
   };
-  customer: { id: number; name: string; phone: string };
+  /** phone only while the order is in progress (accepted … to_customer) */
+  customer: { id: number; name: string; phone: string | null };
   distanceKm: number | null;
   deliveryFee: number;
   commissionRate: number;
@@ -89,6 +116,19 @@ export type CourierOrder = {
   paidWith: PaymentMethod | null;
   cancelledBy: string | null;
   cancelReason: string | null;
+  /** transfer orders: the customer's payment screenshot — required before I can deliver */
+  paymentProofUrl: string | null;
+  paymentReportedAt: string | null;
+  /** the customer chose "هدفع كاش عند الاستلام" */
+  cashConfirmedAt?: string | null;
+  /** the customer confirmed "استلمت الأوردر" (status closed) */
+  receivedAt: string | null;
+  priceType: 'fixed' | 'negotiable';
+  minFee: number | null;
+  maxFee: number | null;
+  outsideKm: number | null;
+  /** anything orders: how many places to buy from */
+  placesCount: number | null;
   createdAt: string;
   acceptedAt: string | null;
   pickedUpAt: string | null;
@@ -136,8 +176,13 @@ export async function dismissOrder(orderId: number): Promise<void> {
 }
 
 /** Anything orders: my own price, inside the order's min..max. */
-export async function sendOffer(orderId: number, price: number): Promise<FeedItem['myOffer']> {
-  const { data } = await api.post<FeedItem['myOffer']>(`/api/v1/courier/orders/${orderId}/offers`, { price });
+/**
+ * An offer on a NEW order: a price (negotiable orders), and / or — "order anything" — `placesCount` = "this needs N
+ * places" (inside the area the server sets the formula's price; outside `price` within N's range). The customer
+ * accepts or rejects; after acceptance the count never changes.
+ */
+export async function sendOffer(orderId: number, price?: number, placesCount?: number): Promise<FeedItem['myOffer']> {
+  const { data } = await api.post<FeedItem['myOffer']>(`/api/v1/courier/orders/${orderId}/offers`, { price, placesCount });
   return data;
 }
 
@@ -185,7 +230,8 @@ export const headToCustomer = (id: number) => post(`/api/v1/courier/orders/${id}
 
 export async function deliverOrder(
   id: number,
-  body: { paymentMethod: PaymentMethod; paymentReceived: true; lat: number; lng: number },
+  /** lat/lng: my position if the phone knows it (info only, never required) */
+  body: { paymentMethod: PaymentMethod; paymentReceived: true; lat?: number; lng?: number },
 ): Promise<DeliveryResult> {
   const { data } = await api.post<DeliveryResult>(`/api/v1/courier/orders/${id}/deliver`, body);
   return data;
@@ -199,29 +245,101 @@ export async function giveBackOrder(id: number, reason: string): Promise<void> {
 export type InvoiceInput = {
   /** shops orders; omit for anything */
   stopId?: number;
+  /** anything orders: which place (1..placesCount) */
+  placeNo?: number;
+  /** 0..50 items; none = a 0 EGP invoice */
   items: { name: string; price: number; isSubstitute?: boolean }[];
-  photoUri: string;
-  photoLat: number;
-  photoLng: number;
+  /** optional */
+  photoUri?: string | null;
+  /** where / when the photo was taken: optional info for support, never checked by the server */
+  photoLat?: number | null;
+  photoLng?: number | null;
   /** ISO-8601 */
-  photoTakenAt: string;
+  photoTakenAt?: string | null;
   receiptPhotoUri?: string | null;
 };
 
-/** Multipart upload; the same stop again replaces its invoice. Too old → INVOICE_PHOTO_STALE, too far → INVOICE_TOO_FAR. */
+/** Multipart upload; the same stop / place again replaces its invoice. Photo and items optional (0 EGP is fine). */
 export async function uploadInvoice(orderId: number, input: InvoiceInput): Promise<Invoice> {
   const form = new FormData();
   if (input.stopId != null) form.append('stopId', String(input.stopId));
+  if (input.placeNo != null) form.append('placeNo', String(input.placeNo));
   input.items.forEach((it, i) => {
     form.append(`items[${i}].name`, it.name);
     form.append(`items[${i}].price`, String(it.price));
     form.append(`items[${i}].isSubstitute`, String(!!it.isSubstitute));
   });
-  form.append('photoLat', String(Math.round(input.photoLat * 1e7) / 1e7));
-  form.append('photoLng', String(Math.round(input.photoLng * 1e7) / 1e7));
-  form.append('photoTakenAt', input.photoTakenAt);
-  await appendImage(form, 'photo', input.photoUri);
+  if (input.photoLat != null && input.photoLng != null) {
+    form.append('photoLat', String(Math.round(input.photoLat * 1e7) / 1e7));
+    form.append('photoLng', String(Math.round(input.photoLng * 1e7) / 1e7));
+  }
+  if (input.photoTakenAt) form.append('photoTakenAt', input.photoTakenAt);
+  if (input.photoUri) await appendImage(form, 'photo', input.photoUri);
   if (input.receiptPhotoUri) await appendImage(form, 'receiptPhoto', input.receiptPhotoUri);
   const { data } = await api.post<Invoice>(`/api/v1/courier/orders/${orderId}/invoices`, form, { ...multipart(), timeout: 90_000 });
+  return data;
+}
+
+/* ---------------------------------------------------------------- balance (wallet screen) */
+
+export type LedgerType = 'commission' | 'payment' | 'advance' | 'advance_closed' | 'points_redeem' | 'points_discount';
+
+export type LedgerItem = {
+  id: number;
+  type: LedgerType;
+  /** signed: − owed to the app (commission), + credited by the app */
+  amount: number;
+  orderId: number | null;
+  createdAt: string;
+};
+
+/** My account with the app: balance = −debt (negative = I owe; at minBalance = −debt_limit no new orders). */
+export type Balance = { balance: number; minBalance: number; history: PageResponse<LedgerItem> };
+
+export async function getBalance(page = 0, size = 20): Promise<Balance> {
+  const { data } = await api.get<Balance>('/api/v1/courier/balance', { params: { page, size } });
+  return data;
+}
+
+
+// ------------------------------------------------------------------ paying the commission
+
+/** GET /api/v1/courier/commission-payments/pay-to: the app's accounts (null = not set by the admin yet). */
+export type PayTo = { vodafoneCash: string | null; instapay: string | null };
+
+export type CommissionMethod = 'vodafone_cash' | 'instapay' | 'cash' | 'other';
+export type CommissionPaymentStatus = 'pending' | 'confirmed' | 'rejected';
+
+export type CommissionPayment = {
+  id: number;
+  amount: number;
+  method: CommissionMethod;
+  proofUrl: string | null;
+  status: CommissionPaymentStatus;
+  /** credited at upload while the admin reviews (null = none) */
+  advanceAmount: number | null;
+  rejectReason: string | null;
+  createdAt: string;
+  reviewedAt: string | null;
+};
+
+export async function getPayTo(): Promise<PayTo> {
+  const { data } = await api.get<PayTo>('/api/v1/courier/commission-payments/pay-to');
+  return data;
+}
+
+/** My payments, newest first. */
+export async function listCommissionPayments(page = 0, size = 5): Promise<PageResponse<CommissionPayment>> {
+  const { data } = await api.get<PageResponse<CommissionPayment>>('/api/v1/courier/commission-payments', { params: { page, size } });
+  return data;
+}
+
+/** I transferred the commission: amount + method + the transfer screenshot (required). One pending at a time. */
+export async function submitCommissionPayment(amount: number, method: CommissionMethod, photoUri: string): Promise<CommissionPayment> {
+  const form = new FormData();
+  form.append('amount', amount.toFixed(2));
+  form.append('method', method);
+  await appendImage(form, 'photo', photoUri);
+  const { data } = await api.post<CommissionPayment>('/api/v1/courier/commission-payments', form, multipart());
   return data;
 }

@@ -32,7 +32,7 @@ export default function TermsScreen() {
 
   const back = () => {
     if (!updating) return goBack(role === 'courier' ? '/courier-phone' : '/phone');
-    signOut().finally(() => resetTo({ pathname: '/login', params: { role } }));
+    signOut().finally(() => resetTo('/login'));
   };
 
   const agree = async () => {
@@ -50,7 +50,7 @@ export default function TermsScreen() {
         await setUser(updated);
         resetTo(homeAfterLogin(updated));
       } else {
-        resetTo({ pathname: '/login', params: { role } });
+        resetTo('/login');
       }
     } catch (e) {
       // e.g. an even newer version was published meanwhile → show it

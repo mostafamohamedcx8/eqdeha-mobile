@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { Shop } from '@/api/catalog';
 import { fileUrl } from '@/api/config';
-import { AppText, StatusPill } from '@/components/ui';
+import { AppText, StatusPill, type PillTone } from '@/components/ui';
 import { shopHoursText, shopInitial } from '@/features/shops/shopText';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { safeColor, tint } from '@/utils/color';
@@ -16,7 +16,19 @@ type Props = {
   added?: boolean;
 };
 
-/** Shop row from 06-Shops: photo (or colored letter tile), name, category · street, hours, open/closed pill. */
+/**
+ * The shop's pill:
+ * - "اتضاف" = picked for the order being written now (not placed yet);
+ * - "في الأوردر" = part of one of my ACTIVE placed orders (the server's `activeOrderId`; finished / cancelled ones don't count);
+ * - otherwise "مفتوح" / "مقفول".
+ */
+function statusOf(shop: Shop, added?: boolean): { label: string; tone: PillTone } {
+  if (added) return { label: 'اتضاف', tone: 'primary' };
+  if (shop.activeOrderId != null) return { label: 'في الأوردر', tone: 'warning' };
+  return shop.openNow ? { label: 'مفتوح', tone: 'success' } : { label: 'مقفول', tone: 'danger' };
+}
+
+/** Shop row from 06-Shops: photo (or colored letter tile), name, category · street, hours, status pill (statusOf). */
 export function ShopCard({ shop, color, onPress, added }: Props) {
   const fg = safeColor(color, colors.primary);
   const photo = fileUrl(shop.photoUrl);
@@ -46,11 +58,7 @@ export function ShopCard({ shop, color, onPress, added }: Props) {
           {shopHoursText(shop)}
         </AppText>
       </View>
-      {added ? (
-        <StatusPill label="في الأوردر" tone="primary" />
-      ) : (
-        <StatusPill label={shop.openNow ? 'مفتوح' : 'مقفول'} tone={shop.openNow ? 'success' : 'danger'} />
-      )}
+      <StatusPill {...statusOf(shop, added)} />
     </Pressable>
   );
 }

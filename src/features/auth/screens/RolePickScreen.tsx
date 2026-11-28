@@ -9,7 +9,10 @@ import type { Role } from '@/utils/nav';
 
 import { RoleCard } from '../components/RoleCard';
 
-/** 00b-RolePick */
+/**
+ * 00b-RolePick = the CREATE-ACCOUNT page (from "اعمل حساب" on the login page): customer or courier is chosen here
+ * only — login is one page for both.
+ */
 export default function RolePickScreen() {
   const [role, setRole] = useState<Role>('customer');
   const courier = role === 'courier';
@@ -18,9 +21,9 @@ export default function RolePickScreen() {
     <ScreenContainer statusBar="light" paddingBottom={28}>
       <BrandHeader
         logoSize={72}
-        title="اقضيها"
+        title="طاير"
         titleSize={fontSize.display}
-        subtitle="أهلاً بيك، قولّنا إنت مين"
+        subtitle="حساب جديد، قولّنا إنت مين"
         paddingTop={60}
         paddingBottom={44}
         gap={10}
@@ -29,7 +32,7 @@ export default function RolePickScreen() {
 
       <View style={styles.body}>
         <AppText size={fontSize.h2} weight="extrabold">
-          هتستخدم التطبيق كـ
+          هتسجّل في التطبيق كـ
         </AppText>
 
         <RoleCard
@@ -52,14 +55,14 @@ export default function RolePickScreen() {
         <Spacer />
 
         <Button
-          title={courier ? 'سجّل كمندوب' : 'إنشاء حساب جديد'}
+          title={courier ? 'سجّل كمندوب' : 'سجّل كعميل'}
           weight="extrabold"
           onPress={() => router.push(courier ? '/courier-phone' : '/phone')}
         />
         <Button
           variant="outline"
           title="عندي حساب، تسجيل الدخول"
-          onPress={() => router.push({ pathname: '/login', params: { role } })}
+          onPress={() => router.dismissTo('/login')}
         />
       </View>
     </ScreenContainer>

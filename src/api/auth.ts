@@ -62,7 +62,7 @@ export type CustomerSignupInput = {
 /** Backend wants +201XXXXXXXXX; screens keep the 10 digits after +20. */
 const e164 = (phone10: string) => `+20${phone10}`;
 
-/* ---------- login (customer and courier: same endpoint, the response says which) ---------- */
+/* ---------- login (customer and courier: one login page, the response says which) ---------- */
 
 export async function login(phone10: string, password: string): Promise<AuthResponse> {
   const { data } = await api.post<AuthResponse>('/api/v1/auth/login', { phone: e164(phone10), password });
@@ -100,6 +100,50 @@ export async function signupVerifyOtp(role: SignupRole, phone10: string, code: s
 
 export const customerSendOtp = (phone10: string, termsVersion: number) => signupSendOtp('customer', phone10, termsVersion);
 export const customerVerifyOtp = (phone10: string, code: string) => signupVerifyOtp('customer', phone10, code);
+
+/* ---------- forgot password (customers and couriers): phone → WhatsApp code → new password ---------- */
+
+/** Unknown phone → 404 PHONE_NOT_REGISTERED (field phone); max 4 reset codes per phone in 24 h → 429 OTP_DAILY_LIMIT. */
+export async function forgotSendOtp(phone10: string): Promise<OtpSent> {
+  const { data } = await api.post<OtpSent>('/api/v1/auth/password/forgot', { phone: e164(phone10) });
+  return data;
+}
+
+/** Correct code → a one-time reset token (15 min) for resetPassword. */
+export async function forgotVerifyOtp(phone10: string, code: string): Promise<OtpVerified> {
+  const { data } = await api.post<OtpVerified>('/api/v1/auth/password/verify-otp', { phone: e164(phone10), code });
+  return data;
+}
+
+/** Sets the new password; every session of the account is signed out. */
+export async function resetPassword(resetToken: string, newPassword: string): Promise<void> {
+  await api.post('/api/v1/auth/password/reset', { resetToken, newPassword });
+}
+
+/* ---------- change phone (signed in): code to the NEW number; the number changes only after it is verified ---------- */
+
+/** Same number → PHONE_SAME, used by another account → PHONE_ALREADY_REGISTERED (both on field phone). */
+export async function changePhoneSendOtp(phone10: string): Promise<OtpSent> {
+  const { data } = await api.post<OtpSent>('/api/v1/auth/phone/change/send-otp', { phone: e164(phone10) });
+  return data;
+}
+
+/** Correct code → the account now has the new number (returns the updated profile); wrong code → unchanged. */
+export async function changePhoneVerify(phone10: string, code: string): Promise<UserProfile> {
+  const { data } = await api.post<UserProfile>('/api/v1/auth/phone/change/verify', { phone: e164(phone10), code });
+  return data;
+}
+
+/**
+ * "مسح الحساب" (soft delete): the account is switched off on the server, every session ends, nothing is removed.
+ * 409 ACCOUNT_HAS_ACTIVE_ORDERS (an order still running) / ACCOUNT_HAS_DEBT (courier owes the app).
+ */
+export async function deleteAccount(): Promise<void> {
+  await api.delete('/api/v1/auth/me');
+}
+
+/** "+201012345678" → "1012345678" (the 10 digits the screens use). */
+export const localPhone = (e164Phone: string) => e164Phone.replace(/^\+?20/, '');
 
 /* ---------- customer signup step 3 ---------- */
 

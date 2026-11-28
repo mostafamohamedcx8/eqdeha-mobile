@@ -282,16 +282,26 @@ export const RATING_TAG_OPTIONS: { code: RatingTag; label: string }[] = [
   { code: 'QUICK_REPLY', label: 'ردّ عليا بسرعة' },
 ];
 
-/** Wallet number for display: "01122334455" → "٠١١ ٢٢٣٣ ٤٤٥٥"; an InstaPay address stays as-is. */
-export function walletNumberText(n: string): string {
-  return /^0\d{10}$/.test(n) ? formatLocalPhone(n) : n;
+const PLACE_ORDINALS = ['الأول', 'التاني', 'التالت', 'الرابع', 'الخامس', 'السادس', 'السابع', 'التامن', 'التاسع', 'العاشر'];
+
+/** "Order anything" place: "المكان التاني" when there are several places, else "المشتريات" (same names as the server's). */
+export function placeName(placeNo: number | null | undefined, places: number): string {
+  if (!placeNo || places <= 1) return 'المشتريات';
+  return `المكان ${PLACE_ORDINALS[placeNo - 1] ?? `رقم ${ar(placeNo)}`}`;
 }
 
-/** Straight-line distance between two points as "٣٥٠ م" / "١٫٢ كم". */
-export function kmAway(a: { lat: number; lng: number }, b: { lat: number; lng: number }): string {
-  const rad = (d: number) => (d * Math.PI) / 180;
-  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
-  const km = 2 * 6371 * Math.asin(Math.sqrt(h));
-  if (km < 1) return `${ar(Math.max(50, Math.round((km * 1000) / 50) * 50))} م`;
-  return `${ar(km.toFixed(1)).replace('.', '٫')} كم`;
+/** Name of an invoice: the shop, or the place of an anything order. */
+export const invoiceName = (inv: { shopName: string | null; placeNo?: number | null }, places: number) => inv.shopName ?? placeName(inv.placeNo, places);
+
+/** Left-to-right isolate: keeps a number / address in its own LTR run inside Arabic (RTL) text. */
+const LTR = (s: string) => `⁦${s}⁩`;
+
+/**
+ * Wallet number for display, always left-to-right with Latin digits: "01122334455" → "011 2233 4455"; an InstaPay
+ * address stays as-is. (Arabic digits inside RTL text showed the groups in reverse order, and wallet apps expect
+ * 0-9 when it is copied.)
+ */
+export function walletNumberText(n: string): string {
+  return LTR(/^0\d{10}$/.test(n) ? formatLocalPhone(n, false) : n);
 }
+

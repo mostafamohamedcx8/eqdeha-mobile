@@ -10,7 +10,7 @@ type Props = { order: HistoryItem; onAction: (a: HistoryAction) => void };
 /** One order in 20-Orders: icon, title, status, details, total + actions. */
 export function OrderCard({ order, onAction }: Props) {
   const st = HISTORY_TONE_STYLE[order.tone];
-  const glyph = order.tab === 'cancel' ? '×' : order.type === 'anything' ? '؟' : 'م';
+  const glyph = order.tab === 'cancel' ? '×' : order.type !== 'shops' ? '؟' : 'م';
   return (
     <Card padding={spacing.xl} gap={spacing.ml}>
       <View style={styles.head}>

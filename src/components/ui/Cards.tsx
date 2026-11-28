@@ -65,10 +65,21 @@ export function Notice({
   tone?: 'warning' | 'neutral' | 'success' | 'danger';
 }) {
   const bg = { warning: colors.warningBg, neutral: colors.neutralBg, success: colors.successBg, danger: colors.dangerBg }[tone];
+  const fg = { warning: colors.warningText, neutral: colors.textMuted, success: colors.successText, danger: colors.dangerText }[tone];
+  // plain text must sit inside <Text> in React Native (a bare string in a View crashes the screen)
+  const plain = typeof children === 'string' || typeof children === 'number';
   return (
     <View style={[styles.notice, { backgroundColor: bg }]}>
       {icon ? <View style={styles.noticeIcon}>{icon}</View> : null}
-      <View style={styles.shrink}>{children}</View>
+      <View style={styles.shrink}>
+        {plain ? (
+          <AppText size={14} lineHeight={1.6} color={fg}>
+            {children}
+          </AppText>
+        ) : (
+          children
+        )}
+      </View>
     </View>
   );
 }

@@ -1,6 +1,8 @@
 import type { CourierOrder } from '@/api/courier';
 import { arriveAtPickup, arriveAtStop, headToCustomer, pickupOrder, startOrder } from '@/api/courier';
 import type { Invoice } from '@/api/orders';
+import { placeName } from '@/features/orders/orderView';
+import { ar } from '@/utils/format';
 import { getMyLocation } from '@/utils/location';
 
 /**
@@ -9,7 +11,9 @@ import { getMyLocation } from '@/utils/location';
  */
 export type NextStep =
   | { kind: 'call'; label: string; run: () => Promise<CourierOrder> }
-  | { kind: 'invoice'; label: string; stopId: number | null }
+  | { kind: 'invoice'; label: string; stopId: number | null; placeNo?: number }
+  /** several shops left and none reached yet: the courier says which one they reached (any order) */
+  | { kind: 'choose'; label: string; stops: { id: number; name: string; run: () => Promise<CourierOrder> }[] }
   | { kind: 'deliver'; label: string }
   | { kind: 'none' };
 
@@ -20,21 +24,58 @@ async function pickupAndGo(id: number): Promise<CourierOrder> {
   return headToCustomer(id);
 }
 
-export function nextStep(o: CourierOrder, invoices: Invoice[]): NextStep {
+/** Shops without an invoice yet. */
+const remainingStops = (o: CourierOrder, invoices: Invoice[]) => {
+  const invoiced = new Set(invoices.map((i) => i.stopId));
+  return o.stops.filter((s) => !invoiced.has(s.id));
+};
+
+/**
+ * The shop the courier is working on: the one they tapped (`chosenStopId`), else the one they already arrived at,
+ * else the only one left. Null = they haven't picked yet (several left) or every shop is invoiced.
+ * The customer's list order never decides it.
+ */
+export function nextStop(o: CourierOrder, invoices: Invoice[], chosenStopId?: number | null): CourierOrder['stops'][number] | null {
+  const remaining = remainingStops(o, invoices);
+  return (
+    remaining.find((s) => s.id === chosenStopId) ??
+    remaining.find((s) => s.status === 'arrived') ??
+    (remaining.length === 1 ? remaining[0] : null)
+  );
+}
+
+export function nextStep(o: CourierOrder, invoices: Invoice[], chosenStopId?: number | null): NextStep {
   const shops = o.type === 'shops';
   switch (o.status) {
-    case 'accepted':
-      return { kind: 'call', label: shops ? `يلا، في الطريق لـ ${o.stops[0]?.shopName ?? 'المحل'}` : 'يلا، في الطريق لمكان الشراء', run: () => startOrder(o.id) };
+    case 'accepted': {
+      // several shops: no shop named — the courier decides where to go first
+      const only = shops && o.stops.length === 1 ? o.stops[0] : null;
+      const label = !shops ? 'يلا، في الطريق لمكان الشراء' : only ? `يلا، في الطريق لـ ${only.shopName}` : 'يلا، ابدأ المشوار';
+      return { kind: 'call', label, run: () => startOrder(o.id) };
+    }
     case 'to_shop':
     case 'buying': {
       if (!shops) {
         if (o.status === 'to_shop') return { kind: 'call', label: 'وصلت مكان الشراء', run: () => arriveAtPickup(o.id) };
-        if (!invoices.length) return { kind: 'invoice', label: 'صوّر واعمل الفاتورة', stopId: null };
-        return { kind: 'call', label: 'استلمت الحاجة · في الطريق للعميل', run: () => pickupAndGo(o.id) };
+        // one invoice per place (1..placesCount)
+        const places = o.placesCount ?? 1;
+        const done = new Set(invoices.map((i) => i.placeNo ?? 1));
+        const missing = Array.from({ length: places }, (_, k) => k + 1).filter((p) => !done.has(p));
+        if (!missing.length) return { kind: 'call', label: 'استلمت الحاجة · في الطريق للعميل', run: () => pickupAndGo(o.id) };
+        const p = missing[0];
+        const label = places > 1 ? `صوّر واعمل فاتورة ${placeName(p, places)} (${ar(p)} من ${ar(places)})` : 'صوّر واعمل الفاتورة';
+        return { kind: 'invoice', label, stopId: null, placeNo: p };
       }
-      const invoiced = new Set(invoices.map((i) => i.stopId));
-      const next = o.stops.find((s) => !invoiced.has(s.id));
-      if (!next) return { kind: 'call', label: 'استلمت كل الحاجة · في الطريق للعميل', run: () => pickupAndGo(o.id) };
+      const remaining = remainingStops(o, invoices);
+      if (!remaining.length) return { kind: 'call', label: 'استلمت كل الحاجة · في الطريق للعميل', run: () => pickupAndGo(o.id) };
+      const next = nextStop(o, invoices, chosenStopId);
+      if (!next) {
+        return {
+          kind: 'choose',
+          label: 'وصلت أنهي محل؟ (بالترتيب اللي يريحك)',
+          stops: remaining.map((s) => ({ id: s.id, name: s.shopName, run: () => arriveAtStop(o.id, s.id) })),
+        };
+      }
       if (next.status === 'pending') return { kind: 'call', label: `وصلت ${next.shopName}`, run: () => arriveAtStop(o.id, next.id) };
       return { kind: 'invoice', label: `صوّر واعمل فاتورة ${next.shopName}`, stopId: next.id };
     }

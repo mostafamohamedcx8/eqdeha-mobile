@@ -16,7 +16,8 @@ export const meResponse: ApiItem<CustomerProfile> = {
 };
 
 /** Ezbet Sekina area (sample coordinates). */
-export const AREA_CENTER = { lat: 30.0726, lng: 31.2457 };
+/** Offline fallback only — the real center comes from the backend (GET /api/v1/places/area): Ezbet Sekina. */
+export const AREA_CENTER = { lat: 31.2113, lng: 29.9985 };
 
 export const addressesResponse: ApiItem<Address[]> = {
   data: [

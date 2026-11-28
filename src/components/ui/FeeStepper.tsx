@@ -13,10 +13,12 @@ type Props = {
   max: number;
   step?: number;
   unit?: string;
+  /** what ONE step is called for screen readers ("زوّد ١ مكان"); default `unit` */
+  stepUnit?: string;
 };
 
 /** "+ ١٥ جنيه −" stepper from 08-AnyOrder (plus on the start side, minus on the end side). */
-export function FeeStepper({ value, onChange, min, max, step = 5, unit = 'جنيه' }: Props) {
+export function FeeStepper({ value, onChange, min, max, step = 5, unit = 'جنيه', stepUnit = unit }: Props) {
   const atMin = value <= min;
   const atMax = value >= max;
   return (
@@ -24,7 +26,7 @@ export function FeeStepper({ value, onChange, min, max, step = 5, unit = 'جني
       <Pressable
         onPress={() => !atMax && onChange(step)}
         accessibilityRole="button"
-        accessibilityLabel={`زوّد ${ar(step)} جنيه`}
+        accessibilityLabel={`زوّد ${ar(step)} ${stepUnit}`}
         accessibilityState={{ disabled: atMax }}
         style={[styles.btn, styles.plus, atMax && styles.dim]}>
         <PlusIcon size={20} color={colors.surface} strokeWidth={2.6} />
@@ -40,7 +42,7 @@ export function FeeStepper({ value, onChange, min, max, step = 5, unit = 'جني
       <Pressable
         onPress={() => !atMin && onChange(-step)}
         accessibilityRole="button"
-        accessibilityLabel={`قلّل ${ar(step)} جنيه`}
+        accessibilityLabel={`قلّل ${ar(step)} ${stepUnit}`}
         accessibilityState={{ disabled: atMin }}
         style={[styles.btn, styles.minus, atMin && styles.dim]}>
         <MinusIcon size={20} color={colors.primary} />

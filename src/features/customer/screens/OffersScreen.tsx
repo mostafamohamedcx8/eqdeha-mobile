@@ -6,6 +6,7 @@ import { ApiError, errorMessage } from '@/api/client';
 import { acceptOffer, cancelOrder, changeFee, getOffers, rejectOffer, type Offer } from '@/api/orders';
 import { OfferCard } from '@/components/OfferCard';
 import { AppText, Button, Card, OptionButton, ScreenContainer, SectionTitle, TopBar } from '@/components/ui';
+import { requestText } from '@/components/VoiceNote';
 import { FEE_STEP } from '@/features/orders/limits';
 import { isEnded, orderLabel } from '@/features/orders/orderView';
 import { ORDER_POLL_MS, useCustomerOrder, useOrderIdParam, useSerialLoader } from '@/features/orders/useCustomerOrder';
@@ -15,12 +16,12 @@ import { confirmAction, showErrorPopup } from '@/utils/alert';
 import { ar, money } from '@/utils/format';
 import { goBack, resetTo } from '@/utils/nav';
 
-/** "زوّد عرضك" choices: the next 3 steps above the current fee, inside the allowed max. */
-function bumps(fee: number | null, max: number | null): number[] {
+/** "زوّد عرضك" choices: the next 3 steps (server feeStep, 1 EGP) above the current fee, inside the allowed max. */
+function bumps(fee: number | null, max: number | null, step: number = FEE_STEP): number[] {
   if (fee == null || max == null) return [];
   const out: number[] = [];
   for (let k = 1; k <= 3; k++) {
-    const v = Math.min(max, fee + k * FEE_STEP);
+    const v = Math.min(max, fee + k * step);
     if (v > fee && !out.includes(v)) out.push(v);
   }
   return out;
@@ -109,7 +110,8 @@ export default function OffersScreen() {
       }),
     );
 
-  const fee = order?.customerFee ?? null;
+  // fixed-price orders (count offers on "order anything") have no proposal: their price is the fee
+  const fee = order?.customerFee ?? (order?.priceType === 'fixed' ? order.minFee : null);
   const list = offers ?? [];
 
   return (
@@ -124,7 +126,7 @@ export default function OffersScreen() {
           <View style={styles.summary}>
             <View style={styles.flex}>
               <AppText size={fontSize.sm} color={colors.textOnPrimaryMuted}>
-                عرضك لسعر التوصيل
+                {order?.priceType === 'fixed' ? 'سعر التوصيل' : 'عرضك لسعر التوصيل'}
               </AppText>
               <AppText size={fontSize.h2} weight="extrabold" color={colors.textOnPrimary}>
                 {fee != null ? money(fee) : '—'}
@@ -135,7 +137,7 @@ export default function OffersScreen() {
                 طلبك
               </AppText>
               <AppText size={fontSize.body2} weight="semibold" color={colors.textOnPrimary} numberOfLines={1}>
-                {order?.description ?? ''}
+                {order?.type === 'shops' ? order.stops.map((s) => s.shopName).join(' + ') : requestText(order?.description, !!order?.voiceNote)}
               </AppText>
             </View>
           </View>
@@ -159,16 +161,16 @@ export default function OffersScreen() {
       </View>
 
       {list.map((o) => (
-        <OfferCard key={o.id} offer={o} yourFee={fee} busy={busy} onReject={() => reject(o)} onAccept={() => accept(o)} />
+        <OfferCard key={o.id} offer={o} yourFee={fee} orderPlaces={order?.placesCount ?? null} busy={busy} onReject={() => reject(o)} onAccept={() => accept(o)} />
       ))}
 
       {order?.status === 'new' ? (
         <>
-          {bumps(fee, order.maxFee).length ? (
+          {bumps(fee, order.maxFee, order.feeStep).length ? (
             <Card padding={spacing.xl} gap={spacing.ml}>
               <SectionTitle>محدش عاجبك؟ زوّد عرضك</SectionTitle>
               <View style={styles.bumps}>
-                {bumps(fee, order.maxFee).map((v) => (
+                {bumps(fee, order.maxFee, order.feeStep).map((v) => (
                   <OptionButton key={v} size="chip" label={money(v)} selected={false} onPress={() => raise(v)} />
                 ))}
               </View>

@@ -65,6 +65,10 @@ export type ChatMessage = {
   time?: string;
   /** System cards in the courier chat: invoice sent / goods picked up. */
   variant?: 'invoice' | 'unlock';
+  /** System line about an invoice: tappable when the screen passes `onOpenInvoice`. */
+  invoiceId?: number;
+  /** System line that opens the final invoice (tappable when the screen passes `onOpenFinalInvoice`). */
+  link?: 'final_invoice';
   invoice?: { total: number; count: number };
   /** My messages: sending → sent → read, or failed (tap to retry). */
   status?: 'sending' | 'failed' | 'sent' | 'read';

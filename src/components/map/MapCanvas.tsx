@@ -1,37 +1,36 @@
-import { forwardRef, useImperativeHandle, useRef } from 'react';
-import { StyleSheet } from 'react-native';
-import MapView from 'react-native-maps';
+import Constants from 'expo-constants';
+import { forwardRef } from 'react';
+import { Platform, TurboModuleRegistry } from 'react-native';
 
-import type { LatLng, MapCanvasHandle } from './types';
+import { StaticMap } from './StaticMap';
+import type { MapCanvasHandle, MapCanvasProps } from './types';
 
-type Props = {
-  initial: LatLng;
-  /** Called when the map stops moving, with the point under the center pin. */
-  onCenterChange: (center: LatLng) => void;
-};
+/*
+ * Which map this build can draw, best first:
+ * 1. Google's map — the build includes react-native-maps AND got a Google key for this platform (app.config.js →
+ *    extra.googleMaps). Without a key Google's SDK shows a blank grey map, so the key decides, not just the module.
+ * 2. MapLibre + free OpenFreeMap tiles — no key needed.
+ * 3. A drawn map with a note — Expo Go / an old build without either native module (GPS, search and the typed
+ *    address still work).
+ * Native modules are loaded only when present: importing one missing from the build would crash the screen.
+ */
+const googleKeys = (Constants.expoConfig?.extra?.googleMaps ?? {}) as { android?: boolean; ios?: boolean };
+const hasGoogleKey = Platform.OS === 'android' ? !!googleKeys.android : Platform.OS === 'ios' ? !!googleKeys.ios : false;
+const hasGoogleMaps = hasGoogleKey && TurboModuleRegistry.get('RNMapsAirModule') != null;
+const hasMapLibre = TurboModuleRegistry.get('MLRNCameraModule') != null;
 
-const DELTA = 0.006; // ~ a few streets
+function loadReal() {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  if (hasGoogleMaps) return (require('./GoogleMapCanvas') as typeof import('./GoogleMapCanvas')).GoogleMapCanvas;
+  if (hasMapLibre) return (require('./MapLibreCanvas') as typeof import('./MapLibreCanvas')).MapLibreCanvas;
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  return null;
+}
 
-/** Real map (react-native-maps; included in Expo Go). The pin is drawn by the screen on top of it. */
-export const MapCanvas = forwardRef<MapCanvasHandle, Props>(function MapCanvas({ initial, onCenterChange }, ref) {
-  const map = useRef<MapView>(null);
+const Real = loadReal();
 
-  useImperativeHandle(ref, () => ({
-    animateTo: ({ lat, lng }) =>
-      map.current?.animateToRegion({ latitude: lat, longitude: lng, latitudeDelta: DELTA, longitudeDelta: DELTA }, 500),
-  }));
+const NOTE = 'الخريطة محتاجة آخر نسخة من التطبيق. لسه تقدر تستخدم ⌖ أو البحث أو تكتب العنوان';
 
-  return (
-    <MapView
-      ref={map}
-      style={StyleSheet.absoluteFill}
-      initialRegion={{ latitude: initial.lat, longitude: initial.lng, latitudeDelta: DELTA, longitudeDelta: DELTA }}
-      onRegionChangeComplete={(r) => onCenterChange({ lat: r.latitude, lng: r.longitude })}
-      showsUserLocation
-      showsMyLocationButton={false}
-      toolbarEnabled={false}
-      rotateEnabled={false}
-      pitchEnabled={false}
-    />
-  );
+export const MapCanvas = forwardRef<MapCanvasHandle, MapCanvasProps>(function MapCanvas(props, ref) {
+  return Real ? <Real ref={ref} {...props} /> : <StaticMap ref={ref} {...props} note={NOTE} />;
 });

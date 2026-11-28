@@ -119,10 +119,12 @@ export default function HomeScreen() {
   const me = meResponse.data;
   const points = usePoints((s) => s.summary?.balance ?? 0);
   const loadPoints = usePoints((s) => s.loadSummary);
+  const loadNotifications = useNotifications((s) => s.load);
   useFocusEffect(
     useCallback(() => {
       loadPoints();
-    }, [loadPoints]),
+      loadNotifications(); // bell count (live pushes keep it up to date while the app is open)
+    }, [loadPoints, loadNotifications]),
   );
   const unread = useNotifications((s) => s.unreadCount);
 
@@ -159,10 +161,16 @@ export default function HomeScreen() {
               <Pressable
                 onPress={() => router.push('/notifications')}
                 accessibilityRole="button"
-                accessibilityLabel="الإشعارات"
+                accessibilityLabel={unread > 0 ? `الإشعارات، ${ar(unread)} مش مقروءة` : 'الإشعارات'}
                 style={styles.iconBtn}>
                 <BellIcon color={colors.textOnPrimary} />
-                {unread > 0 ? <View style={styles.dot} /> : null}
+                {unread > 0 ? (
+                  <View style={styles.badge}>
+                    <AppText size={10} weight="extrabold" color={colors.textOnPrimary} lineHeight={1.2}>
+                      {unread > 99 ? `${ar(99)}+` : ar(unread)}
+                    </AppText>
+                  </View>
+                ) : null}
               </Pressable>
             </View>
           </View>
@@ -170,7 +178,7 @@ export default function HomeScreen() {
       }
       contentStyle={styles.body}>
       <View style={styles.tiles}>
-        <Pressable onPress={() => router.push({ pathname: '/any-order', params: { scope: 'outside' } })} style={[styles.tile, styles.tileYellow]} accessibilityRole="button">
+        <Pressable onPress={() => router.push('/anywhere-order')} style={[styles.tile, styles.tileYellow]} accessibilityRole="button">
           <View style={[styles.tileIcon, { backgroundColor: colors.accentSoft }]}>
             <GlobeIcon color={colors.primary} />
           </View>
@@ -239,17 +247,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  // top-left corner of the bell button (= end side in RTL)
-  dot: {
+  // unread count on the top-left corner of the bell button (= end side in RTL)
+  badge: {
     position: 'absolute',
-    top: 8,
-    end: 9,
-    width: 9,
-    height: 9,
-    borderRadius: 5,
+    top: -5,
+    end: -5,
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 4,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: colors.danger,
     borderWidth: 2,
-    borderColor: colors.primaryLight,
+    borderColor: colors.primary,
   },
   body: { paddingVertical: spacing.s18, paddingHorizontal: spacing.s20, gap: spacing.xl },
   tiles: { flexDirection: 'row', gap: spacing.ml },

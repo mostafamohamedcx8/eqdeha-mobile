@@ -13,8 +13,21 @@ import { useDesignInsets } from './useDesignInsets';
 /**
  * One message (13-Chat / 27-CChat). In RTL: mine on the right (teal),
  * theirs on the left (white), system notes centered.
+ * A system line about an invoice (`message.invoiceId`) + `onOpenInvoice` → tappable, with "افتح الفاتورة" (customer and
+ * courier chats); the final
+ * invoice line (`message.link`) is drawn by the screens as `FinalInvoiceChatCard` (the invoice inside the chat).
  */
-export function ChatBubble({ message, compact, onRetry }: { message: ChatMessage; compact?: boolean; onRetry?: () => void }) {
+export function ChatBubble({
+  message,
+  compact,
+  onRetry,
+  onOpenInvoice,
+}: {
+  message: ChatMessage;
+  compact?: boolean;
+  onRetry?: () => void;
+  onOpenInvoice?: (invoiceId: number) => void;
+}) {
   if (message.variant === 'invoice' && message.invoice) {
     return (
       <View style={[styles.bubble, styles.invoiceCard, styles.mine]}>
@@ -37,6 +50,23 @@ export function ChatBubble({ message, compact, onRetry }: { message: ChatMessage
           {message.text}
         </AppText>
       </View>
+    );
+  }
+  if (message.from === 'system' && message.invoiceId != null && onOpenInvoice) {
+    const invoiceId = message.invoiceId;
+    return (
+      <Pressable
+        onPress={() => onOpenInvoice(invoiceId)}
+        accessibilityRole="button"
+        accessibilityLabel={`${message.text ?? ''}، افتح الفاتورة`}
+        style={({ pressed }) => [styles.system, styles.systemLink, pressed && styles.pressed]}>
+        <AppText size={12} color={colors.textMuted} center>
+          {message.text}
+        </AppText>
+        <AppText size={12} weight="bold" color={colors.primary} center>
+          افتح الفاتورة ‹
+        </AppText>
+      </Pressable>
     );
   }
   if (message.from === 'system') {
@@ -104,7 +134,8 @@ type ComposerProps = {
   value: string;
   onChangeText: (v: string) => void;
   onSend: () => void;
-  onImage: (uri: string) => void;
+  /** omit = text only (no camera / gallery buttons, e.g. the support chat) */
+  onImage?: (uri: string) => void;
   placeholder?: string;
   /** 27-CChat: camera only, 42px controls, no own bar (sits inside the action bar). */
   compact?: boolean;
@@ -115,18 +146,20 @@ export function ChatComposer({ value, onChangeText, onSend, onImage, placeholder
   const inset = useDesignInsets();
   const pick = async (source: 'camera' | 'gallery') => {
     const uri = await pickImage({ source });
-    if (uri) onImage(uri);
+    if (uri) onImage?.(uri);
   };
   return (
     <View style={compact ? styles.composerRow : [styles.composer, { paddingBottom: inset.bottom(28) }]}>
-      <Pressable onPress={() => pick('camera')} accessibilityRole="button" accessibilityLabel="صوّر وابعت" style={[styles.tool, compact && styles.box42]}>
-        <CameraLensIcon color={colors.primary} />
-      </Pressable>
-      {compact ? null : (
+      {onImage ? (
+        <Pressable onPress={() => pick('camera')} accessibilityRole="button" accessibilityLabel="صوّر وابعت" style={[styles.tool, compact && styles.box42]}>
+          <CameraLensIcon color={colors.primary} />
+        </Pressable>
+      ) : null}
+      {onImage && !compact ? (
         <Pressable onPress={() => pick('gallery')} accessibilityRole="button" accessibilityLabel="ابعت صورة من المعرض" style={styles.tool}>
           <ImageIcon color={colors.primary} />
         </Pressable>
-      )}
+      ) : null}
       <TextInput
         value={value}
         onChangeText={onChangeText}
@@ -156,6 +189,8 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: colors.divider,
   },
+  systemLink: { borderRadius: radii.card, paddingVertical: spacing.sm, gap: 2, alignItems: 'center', maxWidth: '88%' },
+  pressed: { opacity: 0.7 },
   bubble: { maxWidth: '78%', borderRadius: 18 },
   textBubble: { paddingVertical: spacing.ml, paddingHorizontal: spacing.xl },
   compactBubble: { paddingVertical: 9, paddingHorizontal: 13, borderRadius: 16 },

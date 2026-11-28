@@ -16,6 +16,10 @@ export type ChatMessageDto = {
   body: string | null;
   /** relative path — use fileUrl() */
   imageUrl: string | null;
+  /** a system line about an invoice ("المندوب رفع الفاتورة الأولى…") → tapping it opens that invoice */
+  invoiceId?: number | null;
+  /** a system line that opens a screen: 'final_invoice' = "الفاتورة النهائية طلعت" */
+  link?: 'final_invoice' | null;
   createdAt: string;
   /** the other side fetched it */
   deliveredAt: string | null;

@@ -13,10 +13,12 @@ type Props = {
   height?: number;
   /** Floating over the map (09-MapPick). */
   elevated?: boolean;
+  onFocus?: () => void;
+  onBlur?: () => void;
 };
 
 /** White search box with the magnifier at the start side (06-Shops, 09-MapPick). */
-export function SearchInput({ value, onChangeText, placeholder, onSubmit, height = 50, elevated }: Props) {
+export function SearchInput({ value, onChangeText, placeholder, onSubmit, height = 50, elevated, onFocus, onBlur }: Props) {
   return (
     <View style={[styles.wrap, elevated && shadow.card]}>
       <TextInput
@@ -27,6 +29,8 @@ export function SearchInput({ value, onChangeText, placeholder, onSubmit, height
         accessibilityLabel={placeholder}
         returnKeyType="search"
         onSubmitEditing={onSubmit}
+        onFocus={onFocus}
+        onBlur={onBlur}
         cursorColor={colors.primary}
         selectionColor={colors.primary}
         style={[styles.input, { height }]}

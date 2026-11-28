@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import type { Shop } from '@/api/catalog';
@@ -43,6 +43,17 @@ export default function ShopsScreen() {
     useCallback(() => {
       loadCategories();
     }, [loadCategories]),
+  );
+
+  // Back on this screen (after placing / cancelling an order…) → reload so "في الأوردر" is current.
+  // The first focus is skipped: useShops already loads on mount.
+  const focused = useRef(false);
+  const { reload } = shops;
+  useFocusEffect(
+    useCallback(() => {
+      if (focused.current) reload();
+      focused.current = true;
+    }, [reload]),
   );
 
   const colorOf = (shop: Shop) => categories?.find((c) => c.id === shop.categoryId)?.color;

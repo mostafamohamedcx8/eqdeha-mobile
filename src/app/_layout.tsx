@@ -6,7 +6,9 @@ import { I18nManager, Platform, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DirectionView } from '@/components/ui';
+import { NotificationBanner } from '@/components/NotificationBanner';
 import { RealtimeProvider } from '@/realtime/RealtimeProvider';
+import { useSession } from '@/store/session';
 import { colors, fontAssets } from '@/theme';
 
 // Arabic app: force RTL. In standalone/dev builds this sticks after the first
@@ -16,17 +18,28 @@ if (Platform.OS !== 'web' && !I18nManager.isRTL) {
   I18nManager.allowRTL(true);
   I18nManager.forceRTL(true);
 }
+// Web is a single-page app (app.json web.output = "single", so +html.tsx is not used): set the page language here.
+if (Platform.OS === 'web' && typeof document !== 'undefined') {
+  document.documentElement.lang = 'ar';
+  document.documentElement.dir = 'rtl';
+}
 
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const [loaded, error] = useFonts(fontAssets);
+  // read the saved session before ANY screen renders: a deep link / notification / web reload can open a screen
+  // other than the splash, and its first API call needs the token
+  const hydrated = useSession((s) => s.hydrated);
+  useEffect(() => {
+    if (!useSession.getState().hydrated) void useSession.getState().hydrate();
+  }, []);
 
   useEffect(() => {
     if (loaded || error) SplashScreen.hideAsync();
   }, [loaded, error]);
 
-  if (!loaded && !error) return null;
+  if ((!loaded && !error) || !hydrated) return null;
 
   return (
     <SafeAreaProvider>
@@ -43,6 +56,7 @@ export default function RootLayout() {
           <Stack.Screen name="(customer)/(tabs)" options={{ animation: 'fade', gestureEnabled: false }} />
           <Stack.Screen name="(courier)/(tabs)" options={{ animation: 'fade', gestureEnabled: false }} />
         </Stack>
+        <NotificationBanner />
       </DirectionView>
     </SafeAreaProvider>
   );

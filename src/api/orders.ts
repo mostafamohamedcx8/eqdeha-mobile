@@ -1,5 +1,6 @@
 import type { PageResponse } from './catalog';
 import { api } from './client';
+import { appendAudio, appendImage, multipart } from './multipart';
 
 /*
  * Customer order endpoints (/api/v1/orders/**) — mirrors the backend OrderDtos / InvoiceDtos / RatingDtos.
@@ -7,7 +8,8 @@ import { api } from './client';
  * Enum values are lower-case strings.
  */
 
-export type OrderType = 'shops' | 'anything';
+/** anywhere = "اطلب أي حاجة من أي مكان": one buying place (listed area or map point), one invoice, price range */
+export type OrderType = 'shops' | 'anything' | 'anywhere';
 export type OrderScope = 'inside' | 'outside';
 export type PaymentMethod = 'cash' | 'transfer';
 export type OrderStatus =
@@ -27,18 +29,25 @@ export type LatLngBody = { lat: number; lng: number };
 
 /** The backend stores coordinates as DECIMAL(10,7). */
 const r7 = (v: number) => Math.round(v * 1e7) / 1e7;
-const point = <T extends LatLngBody>(p: T): T => ({ ...p, lat: r7(p.lat), lng: r7(p.lng) });
+/** A map point rounded the same way; none for a text-only delivery address. */
+const maybePoint = <T extends { lat?: number | null; lng?: number | null }>(p: T): T =>
+  p.lat != null && p.lng != null ? { ...p, lat: r7(p.lat), lng: r7(p.lng) } : { ...p, lat: undefined, lng: undefined };
 
-/** Delivery address, copied onto the order. `address` = street / area text. */
-export type DropoffBody = LatLngBody & {
+/**
+ * Delivery address, copied onto the order. `address` = street / area text.
+ * address + building + floor are required. lat/lng = the map point: both or neither (shops orders may be
+ * text-only; anything orders need it).
+ */
+export type DropoffBody = {
+  lat?: number | null;
+  lng?: number | null;
   address: string;
-  building?: string;
-  floor?: string;
+  building: string;
+  floor: string;
   apartment?: string;
   landmark?: string;
 };
 
-export type PickupBody = LatLngBody & { address?: string };
 
 export type OrderStop = {
   id: number;
@@ -48,13 +57,16 @@ export type OrderStop = {
   shopStreet: string;
   shopLat: number | null;
   shopLng: number | null;
+  /** "" when the customer only recorded the request */
   requestText: string;
+  /** the customer recorded this request (play it); null = text only */
+  voiceNote: VoiceNote | null;
   /** shop was outside its hours / switched off when ordered (info only) */
   closedWarning: boolean;
   status: 'pending' | 'arrived' | 'purchased';
 };
 
-/** Courier of the customer's own order. Wallet only while the order is in progress. */
+/** Courier of the customer's own order. Wallet and phone only while the order is in progress (accepted … to_customer). */
 export type AssignedCourier = {
   id: number;
   name: string;
@@ -66,10 +78,12 @@ export type AssignedCourier = {
   plateNumber: string | null;
   walletType: WalletType | null;
   walletNumber: string | null;
+  /** +201XXXXXXXXX — for the chat's call button (normal phone call, outside the app) */
+  phone: string | null;
 };
 
-/** Courier shown on an offer (no wallet). */
-export type CourierPublic = Omit<AssignedCourier, 'walletType' | 'walletNumber'>;
+/** Courier shown on an offer (no wallet, no phone). */
+export type CourierPublic = Omit<AssignedCourier, 'walletType' | 'walletNumber' | 'phone'>;
 
 export type CustomerOrder = {
   id: number;
@@ -79,12 +93,17 @@ export type CustomerOrder = {
   scope: OrderScope | null;
   status: OrderStatus;
   description: string | null;
+  /** anything / anywhere: recording of the description; null = text only */
+  voiceNote: VoiceNote | null;
   stops: OrderStop[];
   closedWarning: boolean;
-  pickup: (PickupBody & { address: string | null }) | null;
+  /** anything orders: where to buy — free text (lat/lng null for new orders); shops: null */
+  /** where the courier buys. "order anywhere": a listed area (areaId + areaName) or a map point (lat/lng); address = the detailed text */
+  pickup: { lat: number | null; lng: number | null; address: string | null; areaId?: string | null; areaName?: string | null } | null;
   dropoff: {
-    lat: number;
-    lng: number;
+    /** null = text-only address (shops orders) */
+    lat: number | null;
+    lng: number | null;
     address: string;
     building: string | null;
     floor: string | null;
@@ -106,18 +125,33 @@ export type CustomerOrder = {
   cancelledBy: 'customer' | 'courier' | 'admin' | 'system' | null;
   cancelReason: string | null;
   paidWith: PaymentMethod | null;
+  /** transfer orders: the customer's payment screenshot (URL) and when they tapped "دفعت" */
+  paymentProofUrl: string | null;
+  paymentReportedAt: string | null;
+  /** "هدفع كاش عند الاستلام" chosen on the final invoice (null = not chosen / switched to a transfer) */
+  cashConfirmedAt?: string | null;
   createdAt: string;
   acceptedAt: string | null;
   expiresAt: string | null;
   pickedUpAt: string | null;
   deliveredAt: string | null;
+  /** the customer confirmed "استلمت الأوردر" (status → closed) */
+  receivedAt: string | null;
   ratedAt: string | null;
   cancelledAt: string | null;
+  /** shops / anything orders outside the service area: FULL road km outside (negotiable fee); null inside */
+  outsideKm: number | null;
+  /** anything orders: how many places the courier buys from (fee 15 + 5 per extra place) */
+  placesCount: number | null;
+  /** EGP between two prices on the fee stepper (server config fee_step) */
+  feeStep?: number;
 };
 
 export type Offer = {
   id: number;
   price: number;
+  /** "order anything": the courier says the order needs this many places (null = the order's own count) */
+  placesCount?: number | null;
   status: 'pending' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
   createdAt: string;
   expiresAt: string;
@@ -128,17 +162,25 @@ export type InvoiceItem = { name: string; price: number; isSubstitute: boolean }
 
 export type Invoice = {
   id: number;
-  /** null for anything orders (one invoice for the whole order) */
+  /** null for anything orders (they have one invoice per place, see placeNo) */
   stopId: number | null;
+  /** anything orders: which place, 1..placesCount (null for shops orders) */
+  placeNo?: number | null;
+  /** place in the order: 1 = first invoice uploaded, 2 = second… (a re-upload keeps the number) */
+  number: number;
+  /** the invoice this one replaced (same stop), null for a first upload */
+  replacesId: number | null;
   shopName: string | null;
   items: InvoiceItem[];
   total: number;
   /** relative paths — use fileUrl() */
-  photoUrl: string;
+  /** optional: an invoice may come without a photo */
+  photoUrl: string | null;
   receiptPhotoUrl: string | null;
-  photoLat: number;
-  photoLng: number;
-  photoTakenAt: string;
+  /** where / when the photo was taken — optional info (null when the phone didn't know) */
+  photoLat: number | null;
+  photoLng: number | null;
+  photoTakenAt: string | null;
   status: 'active' | 'replaced' | 'void';
   createdAt: string;
 };
@@ -147,7 +189,7 @@ export type FinalInvoice = {
   orderId: number;
   orderNumber: string;
   status: OrderStatus;
-  invoices: { invoiceId: number; stopId: number | null; shopName: string | null; total: number }[];
+  invoices: { invoiceId: number; stopId: number | null; placeNo?: number | null; shopName: string | null; total: number }[];
   itemsTotal: number;
   deliveryFee: number;
   /** the customer's points voucher, off the delivery fee only (capped at it); 0 when none */
@@ -160,17 +202,34 @@ export type FinalInvoice = {
 };
 
 export type ShopsQuote = {
-  type: 'shops';
-  priceType: 'fixed';
+  type: OrderType;
+  /** fixed = inside the service area (or no map point); negotiable = outside: propose within minFee..maxFee */
+  priceType: 'fixed' | 'negotiable';
   deliveryFee: number;
   minFee: number;
   maxFee: number;
+  /** "from anywhere": whole road km pickup → dropoff (rounded up, ≥ 1) the range is made of */
   distanceKm: number | null;
+  /** GOOGLE | ESTIMATED (Google failed: straight line × road factor); null = nothing measured */
   distanceSource: string | null;
   shopCount: number;
+  /** first shop's fee; deliveryFee = baseFee + extraShopFee × extraShops */
+  baseFee: number;
+  extraShopFee: number;
+  extraShops: number;
+  /** FULL road km between the service-area boundary and the dropoff (0 = inside / no point / under 1 km) */
+  outsideKm: number;
+  /** EGP per full km outside */
+  outsideKmFee: number;
+  /** outsideKm × outsideKmFee (maxFee = minFee + outsideFee) */
+  outsideFee: number;
+  /** "from anywhere": EGP per km at the minimum / maximum (minFee = distanceKm × minKmFee) */
+  minKmFee?: number | null;
+  maxKmFee?: number | null;
+  /** EGP between two prices on the proposal stepper (server config fee_step) */
+  feeStep?: number;
 };
 
-export type AnythingQuote = { distanceKm: number; distanceSource: string; minFee: number; maxFee: number };
 
 export type RatingTag = 'FAST' | 'RESPECTFUL' | 'ITEMS_OK' | 'QUICK_REPLY';
 
@@ -187,48 +246,97 @@ export type RatingResult = {
 
 /* ---------------------------------------------------------------- pricing */
 
-/** Fixed fee of a shops order (base + extra per shop). Unknown shop → 404, too many → TOO_MANY_SHOPS. */
-export async function quoteShops(shopIds: number[], dropoff: LatLngBody): Promise<ShopsQuote> {
+/**
+ * Shops order price: base (first shop + extra per shop); with a dropoff point outside the service area also the
+ * km outside and the negotiable range. Unknown shop → 404, too many → TOO_MANY_SHOPS, too far → DROPOFF_TOO_FAR.
+ */
+export async function quoteShops(shopIds: number[], dropoff?: LatLngBody | null): Promise<ShopsQuote> {
   const { data } = await api.post<ShopsQuote>('/api/v1/orders/quote', {
     type: 'shops',
     shopIds,
-    dropoffLat: r7(dropoff.lat),
-    dropoffLng: r7(dropoff.lng),
+    ...(dropoff ? { dropoffLat: r7(dropoff.lat), dropoffLng: r7(dropoff.lng) } : {}),
   });
   return data;
 }
 
-/** Allowed fee range of an anything order (by the pickup → dropoff distance). */
-export async function quoteAnything(pickup: LatLngBody, dropoff: LatLngBody): Promise<AnythingQuote> {
-  const { data } = await api.get<AnythingQuote>('/api/v1/orders/anything/quote', {
-    params: { pickupLat: r7(pickup.lat), pickupLng: r7(pickup.lng), dropoffLat: r7(dropoff.lat), dropoffLng: r7(dropoff.lng) },
+/** "Order anything" price for this many places (+ the map point if any): same rules and fields as shops. */
+export async function quoteAnything(placesCount: number, dropoff?: LatLngBody | null): Promise<ShopsQuote> {
+  const { data } = await api.post<ShopsQuote>('/api/v1/orders/quote', {
+    type: 'anything',
+    placesCount,
+    ...(dropoff ? { dropoffLat: r7(dropoff.lat), dropoffLng: r7(dropoff.lng) } : {}),
   });
   return data;
 }
 
 /* ---------------------------------------------------------------- create / change */
 
-export async function createShopsOrder(body: {
-  stops: { shopId: number; requestText: string }[];
-  dropoff: DropoffBody;
-  paymentMethod: PaymentMethod;
-}): Promise<CustomerOrder> {
-  const { data } = await api.post<CustomerOrder>('/api/v1/orders/shops', { ...body, dropoff: point(body.dropoff) });
+/** A recording on an order request: public URL (via `fileUrl`) + length. `id` only right after the upload. */
+export type VoiceNote = { id: number | null; url: string; durationSec: number };
+
+/** Uploads a recording BEFORE the order is sent; the create request then sends its `id` as `voiceNoteId`. */
+export async function uploadVoiceNote(uri: string, durationSec: number): Promise<VoiceNote> {
+  const form = new FormData();
+  await appendAudio(form, 'audio', uri);
+  form.append('durationSec', String(Math.max(1, Math.round(durationSec))));
+  const { data } = await api.post<VoiceNote>('/api/v1/orders/voice-notes', form, { ...multipart(), timeout: 60_000 });
   return data;
 }
 
-export async function createAnythingOrder(body: {
-  scope: OrderScope;
-  description: string;
-  pickup: PickupBody;
+export async function createShopsOrder(body: {
+  stops: { shopId: number; requestText: string; voiceNoteId?: number }[];
   dropoff: DropoffBody;
-  customerFee: number;
+  paymentMethod: PaymentMethod;
+  /** outside the service area only: my proposed delivery fee (minFee..maxFee); ignored inside */
+  customerFee?: number;
+}): Promise<CustomerOrder> {
+  const { data } = await api.post<CustomerOrder>('/api/v1/orders/shops', { ...body, dropoff: maybePoint(body.dropoff) });
+  return data;
+}
+
+/**
+ * "Order anything": what, from how many places, the pickup as text, and the dropoff like shop orders.
+ * `customerFee` only outside the area (my proposal inside the range); ignored inside.
+ */
+export async function createAnythingOrder(body: {
+  scope?: OrderScope;
+  description: string;
+  voiceNoteId?: number;
+  placesCount: number;
+  pickupAddress: string;
+  dropoff: DropoffBody;
+  customerFee?: number;
   paymentMethod: PaymentMethod;
 }): Promise<CustomerOrder> {
-  const { data } = await api.post<CustomerOrder>('/api/v1/orders/anything', {
-    ...body,
-    pickup: point(body.pickup),
-    dropoff: point(body.dropoff),
+  const { data } = await api.post<CustomerOrder>('/api/v1/orders/anything', { ...body, dropoff: maybePoint(body.dropoff) });
+  return data;
+}
+
+/**
+ * "Order from anywhere": `pickup` = where the courier BUYS — a map point + the detailed address text — and the
+ * dropoff, which MUST have its map point too. The server prices the road km between them. No places count.
+ */
+export async function createAnywhereOrder(body: {
+  description: string;
+  voiceNoteId?: number;
+  pickup: { lat: number; lng: number; details: string };
+  dropoff: DropoffBody;
+  customerFee?: number;
+  paymentMethod: PaymentMethod;
+}): Promise<CustomerOrder> {
+  const pickup = { ...body.pickup, lat: r7(body.pickup.lat), lng: r7(body.pickup.lng) };
+  const { data } = await api.post<CustomerOrder>('/api/v1/orders/anywhere', { ...body, pickup, dropoff: maybePoint(body.dropoff) });
+  return data;
+}
+
+/** "Order from anywhere" price range: Google road km pickup → dropoff (rounded up, ≥ 1 km) × the per-km fees. */
+export async function quoteAnywhere(pickup: LatLngBody, dropoff: LatLngBody): Promise<ShopsQuote> {
+  const { data } = await api.post<ShopsQuote>('/api/v1/orders/quote', {
+    type: 'anywhere',
+    pickupLat: r7(pickup.lat),
+    pickupLng: r7(pickup.lng),
+    dropoffLat: r7(dropoff.lat),
+    dropoffLng: r7(dropoff.lng),
   });
   return data;
 }
@@ -236,6 +344,33 @@ export async function createAnythingOrder(body: {
 /** Anything order, while `new`, inside min..max (FEE_OUT_OF_RANGE). */
 export async function changeFee(orderId: number, customerFee: number): Promise<CustomerOrder> {
   const { data } = await api.patch<CustomerOrder>(`/api/v1/orders/${orderId}/fee`, { customerFee });
+  return data;
+}
+
+/**
+ * Transfer orders: "دفعت" — the payment screenshot, while a courier works on the order (sending again replaces it).
+ * Optional: the courier can deliver a transfer order once the money reached their wallet, with or without it.
+ */
+/**
+ * "تم الدفع" (wallet), once the final invoice is out (else 409 FINAL_INVOICE_NOT_READY): the screenshot is optional
+ * (null = none). The order's payment becomes transfer.
+ */
+export async function reportPayment(orderId: number, photoUri: string | null): Promise<CustomerOrder> {
+  const form = new FormData();
+  if (photoUri) await appendImage(form, 'photo', photoUri);
+  const { data } = await api.post<CustomerOrder>(`/api/v1/orders/${orderId}/payment-proof`, form, { ...multipart(), timeout: 90_000 });
+  return data;
+}
+
+/** "هدفع كاش عند الاستلام": the order's payment becomes cash and the courier is told. */
+export async function payCash(orderId: number): Promise<CustomerOrder> {
+  const { data } = await api.post<CustomerOrder>(`/api/v1/orders/${orderId}/pay-cash`);
+  return data;
+}
+
+/** "استلمت الأوردر" after the courier delivered (cash and transfer): delivered → closed. */
+export async function confirmReceived(orderId: number): Promise<CustomerOrder> {
+  const { data } = await api.post<CustomerOrder>(`/api/v1/orders/${orderId}/received`);
   return data;
 }
 

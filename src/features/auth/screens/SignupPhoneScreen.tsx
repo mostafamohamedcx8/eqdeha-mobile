@@ -110,7 +110,7 @@ export function SignupPhoneScreen({ role }: { role: Role }) {
 
   return (
     <ScreenContainer statusBar="light" paddingBottom={28}>
-      <BrandHeader title="اقضيها" {...c.header} />
+      <BrandHeader title="طاير" {...c.header} />
 
       <View style={[styles.body, { paddingTop: c.bodyPadTop }]}>
         <View style={styles.titles}>
@@ -167,7 +167,7 @@ export function SignupPhoneScreen({ role }: { role: Role }) {
           )}
           <AppText size={role === 'customer' ? fontSize.body : fontSize.body2} color={colors.textMuted} center>
             عندك حساب؟{' '}
-            <LinkText onPress={() => router.push({ pathname: '/login', params: { role } })}>سجّل دخول</LinkText>
+            <LinkText onPress={() => router.dismissTo('/login')}>سجّل دخول</LinkText>
           </AppText>
         </View>
       </View>

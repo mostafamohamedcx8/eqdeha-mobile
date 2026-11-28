@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import { CameraIcon, StarFilledIcon } from '@/components/icons';
 import { AppText, Avatar, Button, Card, Header, KeyValueRow, LinkText, ScreenContainer } from '@/components/ui';
+import { SupportCallButton } from '@/components/SupportCallButton';
 import { courierMeResponse } from '@/mocks/courier';
 import { useCourier } from '@/store/courier';
 import { useSession } from '@/store/session';
@@ -14,6 +15,7 @@ import { resetTo } from '@/utils/nav';
 import { formatLocalPhone } from '@/utils/phone';
 import { pickImage } from '@/utils/pickImage';
 import { formatEgPhone } from '@/utils/validation';
+import { confirmDeleteAccount } from '@/features/auth/deleteAccount';
 
 /** 1000 → "١٬٠٠٠" */
 const thousands = (n: number) => ar(n.toLocaleString('en-US').replace(/,/g, '٬'));
@@ -177,7 +179,12 @@ export default function CourierProfileScreen() {
         ))}
       </Card>
 
+      <SupportCallButton />
       <Button variant="danger" title="تسجيل الخروج" onPress={logout} style={styles.logout} />
+      {/* soft delete (nothing removed); refused while an order runs or while the courier owes the app */}
+      <LinkText weight="regular" size={fontSize.sm} color={colors.textMuted} style={styles.delete} onPress={confirmDeleteAccount}>
+        مسح الحساب
+      </LinkText>
     </ScreenContainer>
   );
 }
@@ -220,4 +227,5 @@ const styles = StyleSheet.create({
   menuRow: { paddingVertical: spacing.lg },
   menuBorder: { borderBottomWidth: 1, borderBottomColor: colors.dividerLight },
   logout: { borderRadius: radii.input, backgroundColor: colors.surface },
+  delete: { alignSelf: 'center' },
 });

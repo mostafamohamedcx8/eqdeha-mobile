@@ -2,14 +2,18 @@ import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { FeedItem } from '@/api/courier';
 import { AppText, Button, Card, StatusPill } from '@/components/ui';
+import { OrderVoiceNotes, requestText } from '@/components/VoiceNote';
 import { shopsWord } from '@/features/orders/orderView';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { ar, money } from '@/utils/format';
 
-/* Cards of 26-CHome's feed, built from GET /courier/orders/available items. */
-
-/** "١٫٢ كم" */
-export const kmText = (v: number | null | undefined) => (v == null ? '' : `${ar(v.toFixed(1)).replace('.', '٫')} كم`);
+/*
+ * Cards of 26-CHome's feed, built from GET /courier/orders/available items (and the ORDER_NEW push).
+ * The courier sees the FULL pickup and delivery addresses as the customer typed them (street, building, floor,
+ * apartment, landmark) — never the customer's name or phone before accepting.
+ * Kilometers: only on "from anywhere" cards (the road km the price range is made of); the other cards keep the
+ * product decision of no numbers (the feed is still sorted nearest first).
+ */
 
 /** ISO → "دلوقتي" / "من ٣ دقايق" / "من ساعة" */
 export function agoText(iso: string): string {
@@ -21,9 +25,26 @@ export function agoText(iso: string): string {
   return h === 1 ? 'من ساعة' : `من ${ar(h)} ساعات`;
 }
 
-const away = (o: FeedItem) => (o.distanceFromMeKm != null ? ` · على بعد ${kmText(o.distanceFromMeKm)}` : '');
 const payText = (o: FeedItem) => (o.paymentMethod === 'transfer' ? 'الدفع تحويل' : 'الدفع كاش');
-const share = (o: FeedItem) => Math.round((o.fee - o.myCommission) * 100) / 100;
+/** What I keep after the app's commission (computed by the server). */
+const share = (o: FeedItem) => o.myEarnings ?? Math.round((o.fee - o.myCommission) * 100) / 100;
+/** "عمولة ٥ ج · ليك ١٥ ج" under the full fee, so the courier sees exactly what the delivery pays them. */
+const earnText = (o: FeedItem) => `عمولة ${money(o.myCommission)} · ليك ${money(share(o))}`;
+/** "ش. الترعة، عمارة ١٢، الدور ٣، شقة ٥، جنب الصيدلية" — the whole delivery address as the customer entered it. */
+const fullDropoff = (o: FeedItem) => {
+  const d = o.dropoff;
+  if (!d) return o.dropoffAddress;
+  return [d.address, d.building && `عمارة ${d.building}`, d.floor && `الدور ${d.floor}`, d.apartment && `شقة ${d.apartment}`, d.landmark]
+    .filter(Boolean)
+    .join('، ');
+};
+/** Shops orders may have a typed address with no map point: say so, the courier will need the chat. */
+const dropText = (o: FeedItem) => (o.dropoffHasLocation === false ? `${fullDropoff(o)} (عنوان مكتوب، من غير خريطة)` : fullDropoff(o));
+/** "from anywhere": "٤ كم بالعربية · من ٢٤ لـ ٣٢ ج" (the km are fixed when the order was placed). */
+const kmText = (o: FeedItem) =>
+  o.type === 'anywhere' && o.distanceKm != null
+    ? `${ar(o.distanceKm)} كم بالعربية · من ${money(o.minFee ?? o.fee)} لـ ${money(o.maxFee ?? o.fee)}`
+    : null;
 
 /** Accept button, or the grey "finish your order first" box while busy. */
 function AcceptOrLocked({ locked, onAccept, label, small, busy }: { locked: boolean; onAccept: () => void; label: string; small?: boolean; busy?: boolean }) {
@@ -48,15 +69,23 @@ function ClosedHint({ show }: { show: boolean }) {
   );
 }
 
-type CardProps = { order: FeedItem; locked: boolean; busy?: boolean; onAccept: () => void };
+type CardProps = {
+  order: FeedItem;
+  locked: boolean;
+  busy?: boolean;
+  onAccept: () => void;
+  /** "order anything": the places-count offer box (PlacesOfferBox), shown above the accept button */
+  extra?: React.ReactNode;
+};
 
 /** Fixed-price order from several shops, with the shops → drop-off route. */
-export function FixedShopsCard({ order, locked, busy, onAccept }: CardProps) {
+export function FixedShopsCard({ order, locked, busy, onAccept, extra }: CardProps) {
   const first = order.stops[0];
+  const anything = order.type !== 'shops';
   return (
     <Card padding={spacing.xl} gap={spacing.ml}>
       <View style={styles.head}>
-        <StatusPill label="سعر ثابت · من المحلات" tone="primary" compact />
+        <StatusPill label={order.type === 'anywhere' ? 'سعر ثابت · من أي مكان' : anything ? 'سعر ثابت · اطلب أي حاجة' : 'سعر ثابت · من المحلات'} tone="primary" compact />
         <AppText size={fontSize.sm} color={colors.textMuted}>
           {agoText(order.createdAt)}
         </AppText>
@@ -70,33 +99,49 @@ export function FixedShopsCard({ order, locked, busy, onAccept }: CardProps) {
         <View style={styles.routeTexts}>
           <View>
             <AppText size={fontSize.md} weight="bold">
-              {order.stops.map((s) => s.shopName).join(' + ')}
+              {anything ? `"${requestText(order.description, !!order.voiceNote)}"` : order.stops.map((s) => s.shopName).join(' + ')}
             </AppText>
             <AppText size={fontSize.sm} color={colors.textMuted}>
-              {`${shopsWord(order.stops.length)} · ${first?.shopStreet ?? ''}${away(order)}`}
+              {anything
+                ? buyFrom(order)
+                : `${shopsWord(order.stops.length)} · ${first?.shopStreet ?? ''}`}
             </AppText>
             <ClosedHint show={order.closedWarning} />
           </View>
           <View>
             <AppText size={fontSize.body} weight="bold">
-              {order.dropoffAddress}
+              {dropText(order)}
             </AppText>
             <AppText size={fontSize.sm} color={colors.textMuted}>
               {payText(order)}
             </AppText>
+            {kmText(order) ? (
+              <AppText size={fontSize.sm} weight="bold" color={colors.primary}>
+                {kmText(order)}
+              </AppText>
+            ) : null}
           </View>
         </View>
       </View>
+      <OrderVoiceNotes order={order} />
+      {extra}
       <View style={styles.foot}>
         <View>
           <AppText size={fontSize.h3} weight="extrabold">
             {money(order.fee)}
           </AppText>
           <AppText size={fontSize.xs} color={colors.textMuted}>
-            {`ليك ${money(share(order))} بعد العمولة`}
+            {earnText(order)}
           </AppText>
         </View>
-        <AcceptOrLocked locked={locked} busy={busy} onAccept={onAccept} label="اقبل وابدأ" />
+        {order.myOffer?.placesCount ? (
+          // my places-count offer is waiting: accepting the customer's count now would contradict it → withdraw first
+          <AppText size={fontSize.sm} color={colors.textMuted} style={styles.waitHint}>
+            مستني رد العميل على عرضك، أو اسحبه عشان تقبل بعدده
+          </AppText>
+        ) : (
+          <AcceptOrLocked locked={locked} busy={busy} onAccept={onAccept} label="اقبل وابدأ" />
+        )}
       </View>
     </Card>
   );
@@ -115,13 +160,16 @@ export function SimpleOrderCard({ order, locked, busy, onAccept }: CardProps) {
           {s?.shopName ?? ''}
         </AppText>
         <AppText size={fontSize.sm} color={colors.textMuted}>
-          {`${s?.shopStreet ?? ''} ← ${order.dropoffAddress}${away(order)}`}
+          {`${s?.shopStreet ?? ''} ← ${dropText(order)}`}
         </AppText>
         <ClosedHint show={order.closedWarning} />
       </View>
       <View style={styles.simpleEnd}>
         <AppText size={fontSize.h4} weight="extrabold">
           {money(order.fee)}
+        </AppText>
+        <AppText size={fontSize.xs} color={colors.textMuted}>
+          {earnText(order)}
         </AppText>
         <AcceptOrLocked locked={locked} busy={busy} onAccept={onAccept} label="اقبل" small />
       </View>
@@ -139,39 +187,78 @@ type AnythingProps = {
   /** offer == customer's fee → accept the order; else send an offer */
   onSend: () => void;
   onWithdraw: () => void;
+  /** "order anything": the places-count offer box (PlacesOfferBox) */
+  extra?: React.ReactNode;
 };
 
-/** "Anything" order: customer's price + counter-offer stepper (− value +) inside the allowed range. */
-export function AnythingCard({ order, offer, locked, busy, onChange, onSend, onWithdraw }: AnythingProps) {
+/** Where the courier buys, the full text the customer typed: "من محل كشري، ش. الترعة" (anywhere: one place) or "من … · ٣ أماكن" (anything). */
+const buyFrom = (o: FeedItem) =>
+  o.type === 'anywhere'
+    ? `من ${[o.areaName, o.pickupAddress].filter(Boolean).join('، ') || '—'}`
+    : `من ${o.pickupAddress ?? '—'} · ${placesText(o)}`;
+
+/** "٣ أماكن" — anything orders' places count. */
+const placesText = (o: FeedItem) => {
+  const n = o.placesCount ?? 1;
+  return `${ar(n)} ${n === 1 ? 'مكان' : 'أماكن'}`;
+};
+
+/** My net for a price: price − commission (rate frozen at acceptance; the feed shows the current one). */
+const netFor = (o: FeedItem, price: number) => Math.round((price - (price * o.commissionRate) / 100) * 100) / 100;
+
+/**
+ * Negotiable order (anything orders, and shop orders outside the service area): the customer's price + a
+ * counter-offer stepper (− value +) that never leaves the allowed range, with my net after commission.
+ */
+export function NegotiableCard({ order, offer, locked, busy, onChange, onSend, onWithdraw, extra }: AnythingProps) {
   const same = offer === order.fee;
   const min = order.minFee ?? order.fee;
   const max = order.maxFee ?? order.fee;
+  // 1 EGP at a time (server config fee_step); every offer is a whole number inside min..max
+  const step = order.feeStep ?? 1;
   const mine = order.myOffer;
-  const where = order.pickupAddress ? `من ${order.pickupAddress}` : 'من أي مكان قريب';
+  const shops = order.type === 'shops';
+  const where = shops
+    ? (order.stops[0]?.shopStreet ?? '')
+    : buyFrom(order);
+  const pill = order.outsideKm ? 'برة المنطقة · العميل حاطط السعر' : 'العميل حاطط السعر';
   return (
     <Card padding={spacing.xl} gap={spacing.ml}>
       <View style={styles.head}>
-        <StatusPill label={`العميل حاطط السعر · ${order.scope === 'inside' ? 'من جوه سكينة' : 'أي حاجة'}`} tone="warning" compact />
+        <StatusPill label={pill} tone="warning" compact />
         <AppText size={fontSize.sm} color={colors.textMuted}>
           {agoText(order.createdAt)}
         </AppText>
       </View>
       <AppText size={fontSize.md} weight="bold" lineHeight={1.6}>
-        {`"${order.description ?? ''}"`}
+        {shops ? order.stops.map((s) => s.shopName).join(' + ') : `"${requestText(order.description, !!order.voiceNote)}"`}
       </AppText>
+      <OrderVoiceNotes order={order} />
+      <ClosedHint show={order.closedWarning} />
       <AppText size={fontSize.sm} color={colors.textMuted}>
-        {`${where} ← ${order.dropoffAddress}${order.distanceKm != null ? ` · ${kmText(order.distanceKm)}` : ''}${away(order)}`}
+        {`${where} ← ${dropText(order)}`}
       </AppText>
+      {kmText(order) ? (
+        <AppText size={fontSize.sm} weight="bold" color={colors.primary}>
+          {kmText(order)}
+        </AppText>
+      ) : null}
+      {extra}
       <View style={styles.offerBox}>
         <View style={styles.head}>
           <AppText size={fontSize.body2} color={colors.textMuted}>
             العميل عارض
           </AppText>
-          <AppText size={fontSize.h4} weight="extrabold">
-            {money(order.fee)}
-          </AppText>
+          <View>
+            <AppText size={fontSize.h4} weight="extrabold">
+              {money(order.fee)}
+            </AppText>
+            <AppText size={fontSize.xs} color={colors.textMuted}>
+              {earnText(order)}
+            </AppText>
+          </View>
         </View>
-        {mine ? (
+        {mine?.placesCount ? null : mine ? (
           <View style={styles.sent}>
             <View style={styles.sentDot} />
             <AppText size={fontSize.body2} weight="bold" color={colors.primary} style={styles.flex}>
@@ -189,7 +276,7 @@ export function AnythingCard({ order, offer, locked, busy, onChange, onSend, onW
           <>
             <View style={styles.stepper}>
               <Pressable
-                onPress={() => offer > min && onChange(-5)}
+                onPress={() => offer > min && onChange(-step)}
                 accessibilityRole="button"
                 accessibilityLabel="قلّل"
                 accessibilityState={{ disabled: offer <= min }}
@@ -202,7 +289,7 @@ export function AnythingCard({ order, offer, locked, busy, onChange, onSend, onW
                 {money(offer)}
               </AppText>
               <Pressable
-                onPress={() => offer < max && onChange(5)}
+                onPress={() => offer < max && onChange(step)}
                 accessibilityRole="button"
                 accessibilityLabel="زوّد"
                 accessibilityState={{ disabled: offer >= max }}
@@ -213,7 +300,7 @@ export function AnythingCard({ order, offer, locked, busy, onChange, onSend, onW
               </Pressable>
             </View>
             <AppText size={fontSize.xs} color={colors.textMuted} center>
-              {`السعر المسموح من ${money(min)} لـ ${money(max)}`}
+              {`ليك ${money(netFor(order, offer))} بعد العمولة · السعر المسموح من ${money(min)} لـ ${money(max)}`}
             </AppText>
             <Button
               title={same ? `وافق على ${money(order.fee)} وابدأ` : `ابعت عرضك ${money(offer)}`}
@@ -233,6 +320,7 @@ export function AnythingCard({ order, offer, locked, busy, onChange, onSend, onW
 export const nearbyCountLabel = (n: number) => `أوردرات جنبك (${ar(n)})`;
 
 const styles = StyleSheet.create({
+  waitHint: { flexShrink: 1, maxWidth: 170 },
   flex: { flex: 1 },
   startSelf: { alignSelf: 'flex-start' },
   head: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },

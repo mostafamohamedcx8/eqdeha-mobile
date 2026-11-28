@@ -19,10 +19,10 @@ import {
   StatusStepper,
   TopBar,
 } from '@/components/ui';
-import { courierView, isDone, isEnded, kmAway, orderLabel, timeText, trackingSteps, trackingSubtitle, walletNumberText } from '@/features/orders/orderView';
+import { requestText } from '@/components/VoiceNote';
+import { courierView, isDone, isEnded, orderLabel, placeName, trackingSteps, trackingSubtitle, walletNumberText } from '@/features/orders/orderView';
 import { useCustomerOrder, useOrderIdParam } from '@/features/orders/useCustomerOrder';
 import { useUnreadCount } from '@/features/chat/useUnreadCount';
-import { DEST, type LocationMessage, useSocketEvent } from '@/realtime/socket';
 import { useSession } from '@/store/session';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { confirmAction, showErrorPopup, showInfo } from '@/utils/alert';
@@ -30,6 +30,7 @@ import { ar, money } from '@/utils/format';
 import { resetTo } from '@/utils/nav';
 
 import { CourierCard } from '../components/CourierCard';
+import { PaymentProofCard } from '../components/PaymentProofCard';
 
 const CANCELLABLE = ['new', 'accepted', 'to_shop', 'buying'];
 
@@ -39,17 +40,13 @@ export default function TrackingScreen() {
   const id = useOrderIdParam(params.id);
   const { order, invoices, error, setOrder } = useCustomerOrder(id, { withInvoices: true });
   const [cancelling, setCancelling] = useState(false);
-  /** courier's live position (WebSocket, while a courier works on the order) */
-  const [where, setWhere] = useState<LocationMessage | null>(null);
-  const tracked = !!order?.courier && order.status !== 'new' && !isDone(order.status) && !isEnded(order.status);
-  useSocketEvent<LocationMessage>(tracked && order ? DEST.location(order.id) : null, setWhere);
   const myId = useSession((s) => s.user?.id ?? null);
   const unread = useUnreadCount(id, myId, !!order?.courier);
 
   // Leave the screen when the order moves somewhere it doesn't show.
   useEffect(() => {
     if (!order) return;
-    if (order.status === 'new' && order.type === 'anything') {
+    if (order.status === 'new' && order.priceType === 'negotiable') {
       router.replace({ pathname: '/offers', params: { id: String(order.id) } });
     } else if (isDone(order.status)) {
       router.replace({ pathname: order.ratedAt ? '/final-invoice' : '/delivered', params: { id: String(order.id) } });
@@ -135,7 +132,7 @@ export default function TrackingScreen() {
           </View>
           <View style={styles.flex}>
             <AppText size={fontSize.md} weight="extrabold" color={colors.accentText}>
-              {latest.shopName ? `فاتورة جديدة من ${latest.shopName}` : 'فاتورة طلبك وصلت'}
+              {latest.shopName ? `فاتورة جديدة من ${latest.shopName}` : (order.placesCount ?? 1) > 1 ? `وصلت فاتورة ${placeName(latest.placeNo, order.placesCount ?? 1)}` : 'فاتورة طلبك وصلت'}
             </AppText>
             <AppText size={fontSize.body2} color={colors.warningText}>
               {`${money(latest.total)} · ${invoices.length === 1 ? 'المندوب اشترى أول حاجة' : `${ar(invoices.length)} فواتير لحد دلوقتي`}`}
@@ -147,16 +144,24 @@ export default function TrackingScreen() {
         </Pressable>
       ) : null}
 
+      {/* fixed-price "order anything": a courier says it needs another number of places → their offer */}
+      {order.status === 'new' && order.priceType === 'fixed' && order.pendingOffers > 0 ? (
+        <Card padding={spacing.xl} gap={spacing.ml}>
+          <SectionTitle>مندوب بيقول طلبك محتاج عدد أماكن تاني</SectionTitle>
+          <AppText size={fontSize.body2} color={colors.textMuted}>
+            شوف العرض ووافق أو ارفض. ولو مندوب تاني قبل طلبك بعددك، بيمشي بعددك وسعرك
+          </AppText>
+          <Button title="شوف العرض" weight="extrabold" onPress={() => router.push({ pathname: '/offers', params: { id: String(order.id) } })} />
+        </Card>
+      ) : null}
+
       {!ended ? (
         <Card padding={spacing.xxl} gap={spacing.lg}>
-          {tracked && where ? (
-            <AppText size={fontSize.body2} weight="bold" color={colors.primary}>
-              {`المندوب على بعد ${kmAway(where, order.dropoff)} منك · ${timeText(where.at)}`}
-            </AppText>
-          ) : null}
           <StatusStepper current={current} steps={steps} />
         </Card>
       ) : null}
+
+      {!ended && order.courier ? <PaymentProofCard order={order} invoices={invoices} /> : null}
 
       <Card padding={spacing.xl} gap={spacing.ml}>
         <SectionTitle>{order.type === 'shops' ? 'المحلات في الأوردر' : 'طلبك'}</SectionTitle>
@@ -181,7 +186,7 @@ export default function TrackingScreen() {
             label="محفظة المندوب"
             color={colors.textMuted}
             value={
-              <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
+              <AppText size={fontSize.body} weight="bold">
                 {`${courier.wallet.label} ${walletNumberText(courier.wallet.number)}`}
               </AppText>
             }
@@ -216,15 +221,40 @@ export default function TrackingScreen() {
   );
 }
 
-/** Shops (with their invoice state), or the "anything" request. */
+/** Shops (with their invoice state), or the "anything" / "anywhere" request. */
 function OrderLines({ order, invoices }: { order: CustomerOrder; invoices: Invoice[] }) {
-  if (order.type === 'anything') {
+  if (order.type === 'anywhere') {
+    // one place, one invoice
     const done = invoices.length > 0;
+    const where = [order.pickup?.areaName, order.pickup?.address].filter(Boolean).join('، ');
     return (
-      <KeyValueRow
-        label={order.description ?? ''}
-        value={<StatusPill label={done ? 'الفاتورة وصلت' : 'لسه'} tone={done ? 'warning' : 'neutral'} />}
-      />
+      <>
+        <KeyValueRow label={requestText(order.description, !!order.voiceNote)} value={<StatusPill label={done ? 'الفاتورة وصلت' : 'لسه'} tone={done ? 'warning' : 'neutral'} />} />
+        <AppText size={fontSize.sm} color={colors.textMuted}>
+          {`من ${where || 'نقطة على الخريطة'}`}
+        </AppText>
+      </>
+    );
+  }
+  if (order.type === 'anything') {
+    const n = order.placesCount ?? 1;
+    const got = new Set(invoices.map((i) => i.placeNo ?? 1)).size; // one invoice per place
+    const done = got >= n;
+    return (
+      <>
+        <KeyValueRow
+          label={requestText(order.description, !!order.voiceNote)}
+          value={
+            <StatusPill
+              label={done ? (n > 1 ? 'كل الفواتير وصلت' : 'الفاتورة وصلت') : got ? `${ar(got)} من ${ar(n)} فواتير` : 'لسه'}
+              tone={got ? 'warning' : 'neutral'}
+            />
+          }
+        />
+        <AppText size={fontSize.sm} color={colors.textMuted}>
+          {`من ${order.pickup?.address ?? '—'} · ${ar(n)} ${n === 1 ? 'مكان' : 'أماكن'}`}
+        </AppText>
+      </>
     );
   }
   return (
@@ -275,6 +305,5 @@ const styles = StyleSheet.create({
     borderRadius: radii.button,
   },
   invoiceIcon: { width: 42, height: 42, borderRadius: radii.md, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
-  ltr: { writingDirection: 'ltr' },
   cancel: { height: 50, borderRadius: radii.input, backgroundColor: colors.surface },
 });

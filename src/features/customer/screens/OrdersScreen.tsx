@@ -60,7 +60,8 @@ export default function OrdersScreen() {
       case 'rate':
         return router.push({ pathname: '/delivered', params: { id } });
       case 'reorder':
-        if (order.type === 'anything') return router.push('/any-order');
+        if (order.type === 'anywhere') return router.push('/anywhere-order');
+        if (order.type === 'anything') return router.push({ pathname: '/any-order', params: { scope: 'inside' } });
         return reorder(order.shopIds);
     }
   };

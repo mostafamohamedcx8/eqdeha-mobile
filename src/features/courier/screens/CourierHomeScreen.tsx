@@ -7,6 +7,7 @@ import { fileUrl } from '@/api/config';
 import { acceptOrder, getFeed, getMyCourierOrders, sendOffer, withdrawOffer, type CourierOrder, type FeedItem } from '@/api/courier';
 import { LockIcon, StarFilledIcon } from '@/components/icons';
 import { AppText, Avatar, Button, Header, Notice, ScreenContainer, StatusPill } from '@/components/ui';
+import { requestText } from '@/components/VoiceNote';
 import { courierStatusText, isBeforePickup, isCourierActive } from '@/features/courier/courierFlow';
 import { debtView } from '@/features/courier/debt';
 import { orderLabel } from '@/features/orders/orderView';
@@ -19,7 +20,8 @@ import { colors, fontSize, radii, spacing } from '@/theme';
 import { showErrorPopup, showInfo } from '@/utils/alert';
 import { ar, money } from '@/utils/format';
 
-import { AnythingCard, FixedShopsCard, nearbyCountLabel, SimpleOrderCard } from '../components/NearbyOrderCards';
+import { FixedShopsCard, nearbyCountLabel, NegotiableCard, SimpleOrderCard } from '../components/NearbyOrderCards';
+import { PlacesOfferBox } from '../components/PlacesOfferBox';
 
 /** HTTP refresh of feed + my orders while the tab is open: 10 s when the WebSocket is down, 60 s when it's up. */
 const FEED_POLL_MS = 10_000;
@@ -43,7 +45,7 @@ export default function CourierHomeScreen() {
   const [mine, setMine] = useState<CourierOrder[] | null>(null);
   const [feed, setFeed] = useState<FeedItem[] | null>(null);
   const [feedError, setFeedError] = useState<string | null>(null);
-  /** my price per "anything" order on the stepper */
+  /** my price per negotiable order (anything / shops outside the area) on the stepper */
   const [prices, setPrices] = useState<Record<number, number>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
   /** delivery fee − commission of orders delivered today / in the last 7 days */
@@ -161,6 +163,12 @@ export default function CourierHomeScreen() {
       setFeed((f) => f?.map((x) => (x.id === o.id ? { ...x, myOffer: sent } : x)) ?? null);
     });
   };
+  /** "order anything": "this needs `count` places" → an offer the customer accepts or rejects (before acceptance only) */
+  const offerPlaces = (o: FeedItem, count: number, price?: number) =>
+    act(o.id, async () => {
+      const sent = await sendOffer(o.id, price, count);
+      setFeed((f) => f?.map((x) => (x.id === o.id ? { ...x, myOffer: sent } : x)) ?? null);
+    });
   const withdraw = (o: FeedItem) =>
     act(o.id, async () => {
       await withdrawOffer(o.id);
@@ -274,7 +282,7 @@ export default function CourierHomeScreen() {
             <StatusPill label={courierStatusText(o, [])} tone="primary" />
           </View>
           <AppText size={fontSize.body2} color={colors.textMuted}>
-            {`${o.type === 'shops' ? o.stops.map((s) => s.shopName).join('، ') : o.description ?? ''} · العميل ${o.customer.name.split(' ')[0]}`}
+            {`${o.type === 'shops' ? o.stops.map((s) => s.shopName).join('، ') : requestText(o.description, !!o.voiceNote)} · العميل ${o.customer.name.split(' ')[0]}`}
           </AppText>
           <AppText size={fontSize.body2} weight="bold" color={colors.primary}>
             افتح الأوردر ←
@@ -316,9 +324,13 @@ export default function CourierHomeScreen() {
           ) : null}
           {list.map((o) => {
             const busy = busyId === o.id;
-            if (o.type === 'anything')
+            const places =
+              o.type === 'anything' ? (
+                <PlacesOfferBox order={o} locked={blocked} busy={busy} onSend={(c, p) => offerPlaces(o, c, p)} onWithdraw={() => withdraw(o)} />
+              ) : null;
+            if (o.priceType === 'negotiable')
               return (
-                <AnythingCard
+                <NegotiableCard
                   key={o.id}
                   order={o}
                   offer={priceOf(o)}
@@ -327,9 +339,11 @@ export default function CourierHomeScreen() {
                   onChange={(d) => changePrice(o, d)}
                   onSend={() => offer(o)}
                   onWithdraw={() => withdraw(o)}
+                  extra={places}
                 />
               );
-            if (o.stops.length > 1) return <FixedShopsCard key={o.id} order={o} locked={blocked} busy={busy} onAccept={() => accept(o)} />;
+            if (o.type !== 'shops' || o.stops.length > 1)
+              return <FixedShopsCard key={o.id} order={o} locked={blocked} busy={busy} onAccept={() => accept(o)} extra={places} />;
             return <SimpleOrderCard key={o.id} order={o} locked={blocked} busy={busy} onAccept={() => accept(o)} />;
           })}
         </>

@@ -6,32 +6,21 @@ import { login as loginRequest } from '@/api/auth';
 import { ApiError, errorMessage } from '@/api/client';
 
 import { CheckIcon } from '@/components/icons';
-import {
-  AppText,
-  Button,
-  LinkText,
-  PasswordField,
-  PhoneField,
-  ScreenContainer,
-  Segmented,
-  Spacer,
-} from '@/components/ui';
+import { AppText, Button, LinkText, PasswordField, PhoneField, ScreenContainer, Spacer } from '@/components/ui';
 import { useSession } from '@/store/session';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { showErrorPopup } from '@/utils/alert';
-import { goBack, type Role } from '@/utils/nav';
 import { normalizeEgPhone, phoneError, requiredError } from '@/utils/validation';
 
 import { goAfterLogin } from '../afterLogin';
 import { AuthHeader } from '../components/AuthHeader';
 
 /**
- * 00c-Login — POST /api/v1/auth/login (same endpoint for customer and courier).
- * The tab only changes the sign-up / forgot-password links; after login the account's real role decides the home.
+ * 00c-Login — ONE login page for customers and couriers (POST /api/v1/auth/login): the account's own role decides
+ * the home (goAfterLogin). Customer or courier is chosen only when creating an account ("اعمل حساب" → /role).
  */
 export default function LoginScreen() {
-  const params = useLocalSearchParams<{ role?: Role; reset?: string }>();
-  const [role, setRole] = useState<Role>(params.role === 'courier' ? 'courier' : 'customer');
+  const params = useLocalSearchParams<{ reset?: string }>();
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
   const [submitted, setSubmitted] = useState(false);
@@ -47,7 +36,6 @@ export default function LoginScreen() {
     password: requiredError(password, 'اكتب الباسورد'),
   };
   const errorOf = (k: 'phone' | 'password') => serverErrors[k] ?? (submitted ? local[k] : null);
-  const courier = role === 'courier';
 
   const login = async () => {
     setSubmitted(true);
@@ -77,6 +65,11 @@ export default function LoginScreen() {
         passwordRef.current?.focus();
         return;
       }
+      if (e.code === 'ACCOUNT_DELETED') {
+        // soft-deleted account: the message carries the support number
+        showErrorPopup(e.message, 'الحساب ده اتمسح');
+        return;
+      }
       if (e.code === 'COURIER_PENDING_APPROVAL') {
         // no token yet: show the "under review" screen
         router.push({ pathname: '/courier-pending', params: { mode: 'wait', message: e.message } });
@@ -94,16 +87,12 @@ export default function LoginScreen() {
 
   return (
     <ScreenContainer statusBar="light" paddingBottom={28}>
-      <AuthHeader title="أهلاً بيك تاني" subtitle="ادخل برقم موبايلك والباسورد" onBack={() => goBack('/role')}>
-        <Segmented
-          value={role}
-          onChange={setRole}
-          options={[
-            { value: 'customer', label: 'عميل' },
-            { value: 'courier', label: 'مندوب' },
-          ]}
-        />
-      </AuthHeader>
+      {/* first screen after the splash → no back button; opened from another screen → back */}
+      <AuthHeader
+        title="أهلاً بيك"
+        subtitle="ادخل برقم موبايلك والباسورد"
+        onBack={router.canGoBack() ? () => router.back() : undefined}
+      />
 
       <View style={styles.body}>
         {params.reset ? (
@@ -139,7 +128,7 @@ export default function LoginScreen() {
             returnKeyType="go"
             onSubmitEditing={login}
           />
-          <LinkText weight="bold" size={fontSize.body} style={styles.forgot} onPress={() => router.push({ pathname: '/forgot-password', params: { role } })}>
+          <LinkText weight="bold" size={fontSize.body} style={styles.forgot} onPress={() => router.push('/forgot-password')}>
             نسيت الباسورد؟
           </LinkText>
         </View>
@@ -149,9 +138,7 @@ export default function LoginScreen() {
         <Button title="دخول" weight="extrabold" onPress={login} loading={busy} />
         <AppText size={fontSize.body} color={colors.textMuted} center>
           مش عندك حساب؟{' '}
-          <LinkText onPress={() => router.push(courier ? '/courier-phone' : '/phone')}>
-            {courier ? 'سجّل كمندوب' : 'اعمل حساب'}
-          </LinkText>
+          <LinkText onPress={() => router.push('/role')}>اعمل حساب</LinkText>
         </AppText>
       </View>
     </ScreenContainer>

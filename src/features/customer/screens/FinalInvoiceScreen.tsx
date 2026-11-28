@@ -3,7 +3,8 @@ import { Fragment, useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { errorMessage } from '@/api/client';
-import { getFinalInvoice, type FinalInvoice, type PaymentMethod } from '@/api/orders';
+import { fileUrl } from '@/api/config';
+import { getFinalInvoice, payCash, reportPayment, type FinalInvoice, type PaymentMethod } from '@/api/orders';
 import {
   AppText,
   Button,
@@ -13,33 +14,46 @@ import {
   InvoiceItemRow,
   KeyValueRow,
   LinkText,
+  Notice,
+  PhotoPlaceholder,
   RadioCard,
   ScreenContainer,
   SectionTitle,
   StatusPill,
   TopBar,
 } from '@/components/ui';
-import { courierView, dateText, isDone, orderLabel, shopsWord, walletNumberText } from '@/features/orders/orderView';
+import { courierView, dateText, invoiceName, isDone, orderLabel, shopsWord, timeText, walletNumberText } from '@/features/orders/orderView';
 import { useCustomerOrder, useOrderIdParam } from '@/features/orders/useCustomerOrder';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { ar, money } from '@/utils/format';
+import { showErrorPopup } from '@/utils/alert';
 import { goBack } from '@/utils/nav';
 import { copyText } from '@/utils/phone';
+import { pickImage } from '@/utils/pickImage';
+
+import { ReceivedCard } from '../components/ReceivedCard';
 
 /** Final invoice shows short item names (no notes in brackets). */
 const shortName = (name: string) => name.replace(/\s*\(.*\)\s*/, '');
 
 /**
  * 15-FinalInvoice (`?id=`): every shop invoice + delivery = what the customer pays the courier
- * (GET /orders/{id}/final-invoice, items from /invoices). The payment choice here is only a reminder of how to pay.
+ * (GET /orders/{id}/final-invoice, items from /invoices).
+ * Paying (while a courier works on the order):
+ * - كاش → "هدفع كاش عند الاستلام" (POST /pay-cash: the order becomes cash, the courier is told);
+ * - محفظة → nothing until the final invoice is out (the last shop's invoice); then the courier's wallet, an OPTIONAL
+ *   transfer screenshot and "تم الدفع" (POST /payment-proof — the order becomes transfer, the courier is told).
  */
 export default function FinalInvoiceScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
   const id = useOrderIdParam(params.id);
-  const { order, invoices, error } = useCustomerOrder(id, { withInvoices: true });
+  const { order, invoices, error, setOrder } = useCustomerOrder(id, { withInvoices: true });
   const [final, setFinal] = useState<FinalInvoice | null>(null);
   const [finalError, setFinalError] = useState<string | null>(null);
   const [pay, setPay] = useState<PaymentMethod | null>(null);
+  /** transfer screenshot picked but not sent yet */
+  const [proof, setProof] = useState<string | null>(null);
+  const [busy, setBusy] = useState<'cash' | 'paid' | null>(null);
   const back = () => goBack({ pathname: '/tracking', params: { id: String(id ?? '') } });
   const invoiceKey = invoices.map((i) => `${i.id}:${i.total}`).join(',');
 
@@ -68,8 +82,11 @@ export default function FinalInvoiceScreen() {
     );
   }
 
-  const method = pay ?? order.paidWith ?? order.paymentMethod;
+  const reported = !!order.paymentReportedAt; // "تم الدفع" already sent
+  const cashChosen = order.paymentMethod === 'cash' && !!order.cashConfirmedAt;
+  const method = reported ? 'transfer' : (pay ?? order.paidWith ?? order.paymentMethod);
   const transfer = method === 'transfer';
+  const ready = final.complete; // the last shop's invoice is in
   const c = order.courier ? courierView(order.courier) : null;
   const done = isDone(order.status);
   const n = order.type === 'shops' ? order.stops.length : 1;
@@ -85,6 +102,36 @@ export default function FinalInvoiceScreen() {
     else back();
   };
 
+  const chooseCash = async () => {
+    if (busy) return;
+    setBusy('cash');
+    try {
+      setOrder(await payCash(order.id));
+    } catch (e) {
+      showErrorPopup(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const pickProof = async () => {
+    const uri = await pickImage({ source: 'both' }); // a screenshot from the gallery, or a photo
+    if (uri) setProof(uri);
+  };
+
+  const paid = async () => {
+    if (busy) return;
+    setBusy('paid');
+    try {
+      setOrder(await reportPayment(order.id, proof));
+      setProof(null);
+    } catch (e) {
+      showErrorPopup(errorMessage(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <ScreenContainer
       statusBar="light"
@@ -98,13 +145,14 @@ export default function FinalInvoiceScreen() {
       footer={
         <FooterBar paddingTop={12} paddingBottom={28}>
           <Button
-            title={done ? (order.ratedAt ? 'رجوع' : 'قيّم المندوب') : transfer ? 'حوّلت للمندوب' : 'تمام، هدفع كاش عند الاستلام'}
+            title={done ? (order.ratedAt ? 'رجوع' : 'قيّم المندوب') : 'رجوع للمتابعة'}
             weight="extrabold"
             onPress={footerAction}
           />
         </FooterBar>
       }
       contentStyle={styles.body}>
+      <ReceivedCard order={order} onChange={setOrder} />
       <Card padding={spacing.xxl} gap={spacing.md}>
         {invoices.map((inv, i) => {
           const stop = order.stops.find((s) => s.id === inv.stopId);
@@ -112,7 +160,7 @@ export default function FinalInvoiceScreen() {
             <Fragment key={inv.id}>
               <View style={styles.shopHead}>
                 <AppText size={fontSize.md} weight="extrabold" color={colors.primary}>
-                  {inv.shopName ? `${ar(stop?.seq ?? i + 1)}. ${inv.shopName}` : 'طلبك'}
+                  {inv.shopName ? `${ar(stop?.seq ?? i + 1)}. ${inv.shopName}` : invoiceName(inv, order.placesCount ?? 1)}
                 </AppText>
                 <StatusPill label="اتشترت" compact size={11} />
               </View>
@@ -144,13 +192,43 @@ export default function FinalInvoiceScreen() {
         </View>
       </Card>
 
-      {done ? null : (
+      {done || !order.courier ? null : (
         <Card padding={spacing.xl} gap={spacing.ml}>
           <SectionTitle>هتدفع إزاي؟</SectionTitle>
-          {methods.map((m) => (
-            <RadioCard key={m.id} title={m.title} subtitle={m.sub} selected={method === m.id} onPress={() => setPay(m.id)} />
-          ))}
-          {transfer && c?.wallet ? (
+          {methods
+            .filter((m) => !reported || m.id === 'transfer') // after "تم الدفع" it stays a transfer
+            .map((m) => (
+              <RadioCard key={m.id} title={m.title} subtitle={m.sub} selected={method === m.id} onPress={() => setPay(m.id)} />
+            ))}
+
+          {!transfer ? (
+            cashChosen ? (
+              <Notice tone="success">{`✓ اخترت تدفع كاش عند الاستلام، جهّز ${money(due)} للمندوب`}</Notice>
+            ) : (
+              <Button title="هدفع كاش عند الاستلام" weight="extrabold" onPress={chooseCash} loading={busy === 'cash'} />
+            )
+          ) : null}
+
+          {transfer && !ready && !reported ? (
+            <Notice tone="neutral">المندوب لسه بيشتري. أول ما فاتورة آخر محل تطلع هتقدر تحوّل على محفظته وتبلّغه من هنا</Notice>
+          ) : null}
+
+          {transfer && reported ? (
+            <View style={styles.transfer}>
+              <AppText size={fontSize.body} weight="bold" color={colors.successText}>
+                {`✓ بلّغت المندوب إنك دفعت · ${timeText(order.paymentReportedAt!)}`}
+              </AppText>
+              {order.paymentProofUrl ? <PhotoPlaceholder uri={fileUrl(order.paymentProofUrl)} height={160} /> : null}
+              {proof ? <PhotoPlaceholder uri={proof} height={160} /> : null}
+              {proof ? (
+                <Button title="ابعت الصورة" weight="extrabold" onPress={paid} loading={busy === 'paid'} />
+              ) : (
+                <Button variant="secondary" title={order.paymentProofUrl ? 'غيّر صورة التحويل' : 'ضيف صورة التحويل'} onPress={pickProof} />
+              )}
+            </View>
+          ) : null}
+
+          {transfer && ready && !reported && c?.wallet ? (
             <View style={styles.transfer}>
               <AppText size={fontSize.body2} lineHeight={1.6}>
                 {'حوّل '}
@@ -182,15 +260,19 @@ export default function FinalInvoiceScreen() {
                   style={styles.copy}
                 />
               </View>
-              <LinkText
-                weight="bold"
-                size={fontSize.body2}
-                style={styles.start}
-                onPress={() => router.push({ pathname: '/chat', params: { id: String(order.id) } })}>
-                ابعتله سكرين التحويل في الشات
-              </LinkText>
+              {proof ? (
+                <>
+                  <PhotoPlaceholder uri={proof} height={160} />
+                  <LinkText weight="bold" size={fontSize.body2} style={styles.start} onPress={pickProof}>
+                    غيّر الصورة
+                  </LinkText>
+                </>
+              ) : (
+                <Button variant="secondary" title="ارفع صورة التحويل (اختياري)" onPress={pickProof} />
+              )}
+              <Button title="تم الدفع" weight="extrabold" onPress={paid} loading={busy === 'paid'} />
               <AppText size={fontSize.sm} color={colors.textMuted}>
-                الفلوس بتروح للمندوب مباشرة، والتطبيق مالوش دعوة بيها.
+                الفلوس بتروح للمندوب مباشرة، والتطبيق مالوش دعوة بيها. الصورة بتساعد المندوب يتأكد أسرع.
               </AppText>
             </View>
           ) : null}

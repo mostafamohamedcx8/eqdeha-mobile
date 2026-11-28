@@ -1,4 +1,5 @@
-import Svg, { Circle, Ellipse, Path, Rect } from 'react-native-svg';
+import { Image } from 'react-native';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
 import { colors } from '@/theme';
 
@@ -137,24 +138,11 @@ export const PhoneCallIcon = (p: IconProps) => (
   </Line>
 );
 
-/** Eqdeha logo (64x64 artwork, scaled). */
+/** Tayer (طاير) logo: the brand PNG (assets/branding, generated from tayer-logo-2048.png). */
+const LOGO = require('../../assets/branding/tayer-logo-512.png');
+
 export function Logo({ size = 84 }: { size?: number }) {
-  const p = colors.primary;
-  const bg = colors.background;
-  return (
-    <Svg width={size} height={size} viewBox="0 0 64 64">
-      <Rect x="0" y="0" width="64" height="64" rx="16" fill={colors.accent} />
-      <Path d="M27 13 q2 -4 5 -1 q2 -4 5 0" fill="none" stroke={p} strokeWidth="2" strokeLinecap="round" />
-      <Circle cx="32" cy="21" r="8" fill={bg} stroke={p} strokeWidth="2.2" />
-      <Circle cx="29" cy="20" r="1.6" fill={p} />
-      <Circle cx="35" cy="20" r="1.6" fill={p} />
-      <Ellipse cx="32" cy="25" rx="1.6" ry="1.9" fill={p} />
-      <Path d="M14 27 H50 L47 51 a4 4 0 0 1 -4 3.5 H21 a4 4 0 0 1 -4 -3.5 Z" fill={p} />
-      <Path d="M24 37 a8 8 0 0 0 16 0" fill="none" stroke={colors.accent} strokeWidth="2.6" strokeLinecap="round" />
-      <Circle cx="22" cy="27" r="3.2" fill={bg} stroke={p} strokeWidth="2" />
-      <Circle cx="42" cy="27" r="3.2" fill={bg} stroke={p} strokeWidth="2" />
-    </Svg>
-  );
+  return <Image source={LOGO} style={{ width: size, height: size }} resizeMode="contain" accessibilityLabel="طاير" />;
 }
 
 /* ---------- phase 2 ---------- */
@@ -254,6 +242,33 @@ export const MinusIcon = (p: IconProps) => (
   <Line strokeWidth={2.6} {...p}>
     <Path d="M5 12h14" />
   </Line>
+);
+
+export const MicIcon = (p: IconProps) => (
+  <Line {...p}>
+    <Rect x="9" y="3" width="6" height="11" rx="3" />
+    <Path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+  </Line>
+);
+
+/** Media "play" (always points right, like every player). */
+export const PlayIcon = ({ size = 20, color = colors.text }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Path d="M8 5v14l11-7z" fill={color} />
+  </Svg>
+);
+
+export const PauseIcon = ({ size = 20, color = colors.text }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Rect x="6" y="5" width="4" height="14" rx="1" fill={color} />
+    <Rect x="14" y="5" width="4" height="14" rx="1" fill={color} />
+  </Svg>
+);
+
+export const StopIcon = ({ size = 20, color = colors.text }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24">
+    <Rect x="6" y="6" width="12" height="12" rx="2" fill={color} />
+  </Svg>
 );
 
 export const TrashIcon = (p: IconProps) => (

@@ -49,6 +49,11 @@ export type Shop = {
   isOpen: boolean;
   /** switch on AND Cairo time now inside the opening hours */
   openNow: boolean;
+  /**
+   * "In an order": my newest ACTIVE order (new … to_customer) that has this shop. Missing / null = none —
+   * delivered, closed, cancelled and expired orders don't count.
+   */
+  activeOrderId?: number | null;
 };
 
 export type ShopsQuery = {

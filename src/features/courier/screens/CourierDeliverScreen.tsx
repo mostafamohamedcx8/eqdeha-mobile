@@ -5,25 +5,44 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { errorMessage } from '@/api/client';
 import { deliverOrder, getOrderFinalInvoice } from '@/api/courier';
 import type { FinalInvoice, PaymentMethod } from '@/api/orders';
-import { AppText, Button, Card, Checkbox, FieldError, FooterBar, KeyValueRow, OptionButton, ScreenContainer, SectionTitle, TopBar } from '@/components/ui';
+import { fileUrl } from '@/api/config';
+import {
+  AppText,
+  Button,
+  Card,
+  Checkbox,
+  FieldError,
+  FooterBar,
+  KeyValueRow,
+  Notice,
+  OptionButton,
+  PhotoPlaceholder,
+  ScreenContainer,
+  SectionTitle,
+  TopBar,
+} from '@/components/ui';
 import { positionText } from '@/features/courier/debt';
 import { idParam, useCourierOrder } from '@/features/courier/useCourierOrder';
-import { orderLabel, WALLET_LABEL, walletNumberText } from '@/features/orders/orderView';
+import { invoiceName, orderLabel, timeText, WALLET_LABEL, walletNumberText } from '@/features/orders/orderView';
 import { useCourier } from '@/store/courier';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { showErrorPopup, showInfo } from '@/utils/alert';
 import { ar, money } from '@/utils/format';
-import { getMyLocation } from '@/utils/location';
+import { quietLocation } from '@/utils/location';
 import { goBack, resetTo } from '@/utils/nav';
 
-/** "٢٠٪" — commission rate as sent by the backend (e.g. 20.00). */
+/** "٢٥٪" — the order's commission rate as sent by the backend (frozen when it was accepted; e.g. 25.00). */
 const pct = (v: number) => `${ar(Number(v.toFixed(2)))}٪`;
 
-/** 29-CDeliver (`?id=`): final invoice, how the customer paid, then "تم التسليم" → POST /deliver (with my location). */
+/**
+ * 29-CDeliver (`?id=`): final invoice, how the customer paid, then "سلّمت واستلمت الفلوس" → POST /deliver.
+ * Transfer: the customer's screenshot is shown when they sent one, but it's optional — my "وصلني على محفظتي"
+ * confirmation is enough. My position is attached only if the phone already knows it — never required.
+ */
 export default function CourierDeliverScreen() {
   const params = useLocalSearchParams<{ id?: string }>();
   const id = idParam(params.id);
-  const { order, error } = useCourierOrder(id, { poll: false });
+  const { order, error } = useCourierOrder(id); // re-read: the customer's payment screenshot can arrive any time
   const me = useCourier((s) => s.me);
   const debt = useCourier((s) => s.debt);
   const applyDebt = useCourier((s) => s.applyDebt);
@@ -64,12 +83,11 @@ export default function CourierDeliverScreen() {
     if (!got || sending) return;
     setSending(true);
     try {
-      const at = await getMyLocation({ precise: true });
-      if (!at) return; // the popup already asked for the location
-      const r = await deliverOrder(order.id, { paymentMethod: method, paymentReceived: true, lat: at.lat, lng: at.lng });
+      const at = await quietLocation();
+      const r = await deliverOrder(order.id, { paymentMethod: method, paymentReceived: true, ...(at ?? {}) });
       applyDebt(r.debt, r.debtStatus);
       const parts = [
-        `عمولة التطبيق ${money(r.commissionAmount)} اتضافت على حسابك، فبقى عليك ${money(r.debt)}.`,
+        `عمولة التطبيق ${money(r.commissionAmount)} اتخصمت من رصيدك، فبقى رصيدك ${positionText(r.debt)}.`,
         r.pointsEarned > 0 ? `وكسبت ${ar(r.pointsEarned)} نقطة.` : '',
         r.debtStatus !== 'ok' ? 'وصلت لحد العمولة، سدّد عشان تقدر تاخد أوردرات جديدة.' : '',
       ];
@@ -97,14 +115,20 @@ export default function CourierDeliverScreen() {
       }
       footer={
         <FooterBar paddingTop={12} paddingBottom={26}>
-          <Button variant="success" title="تم التسليم" weight="extrabold" onPress={done} loading={sending} />
+          <Button
+            variant="success"
+            title={method === 'transfer' ? 'سلّمت والتحويل وصلني' : 'سلّمت واستلمت الفلوس'}
+            weight="extrabold"
+            onPress={done}
+            loading={sending}
+          />
         </FooterBar>
       }
       contentStyle={styles.body}>
       <Card padding={spacing.xl} gap={spacing.md}>
         <SectionTitle>الفاتورة النهائية</SectionTitle>
         {final.invoices.map((inv) => (
-          <KeyValueRow key={inv.invoiceId} label={inv.shopName ?? 'الحاجة'} value={money(inv.total)} color={colors.textMuted} />
+          <KeyValueRow key={inv.invoiceId} label={invoiceName(inv, final.invoices.length)} value={money(inv.total)} color={colors.textMuted} />
         ))}
         <KeyValueRow label="التوصيل" value={money(final.deliveryFee)} color={colors.textMuted} />
         {final.pointsDiscount > 0 ? (
@@ -134,7 +158,7 @@ export default function CourierDeliverScreen() {
               <View>
                 <AppText size={fontSize.body} weight="semibold">{`وصلني ${money(due)} على محفظتي`}</AppText>
                 {me?.walletType && me.walletNumber ? (
-                  <AppText size={fontSize.sm} color={colors.textMuted} style={styles.ltr}>
+                  <AppText size={fontSize.sm} color={colors.textMuted}>
                     {`${WALLET_LABEL[me.walletType]} · ${walletNumberText(me.walletNumber)}`}
                   </AppText>
                 ) : null}
@@ -143,9 +167,23 @@ export default function CourierDeliverScreen() {
           </Checkbox>
         </View>
         {method === 'transfer' ? (
-          <AppText size={fontSize.sm} lineHeight={1.6} color={colors.textMuted}>
-            اتأكد إن التحويل وصل قبل ما تسلّم.
-          </AppText>
+          order.paymentReportedAt ? (
+            <View style={styles.proof}>
+              <AppText size={fontSize.body2} weight="bold" color={colors.successText}>
+                {order.paymentProofUrl
+                  ? `✓ العميل رفع صورة التحويل · ${timeText(order.paymentReportedAt)}`
+                  : `العميل بلّغ إنه دفع · ${timeText(order.paymentReportedAt)} (من غير صورة تحويل)`}
+              </AppText>
+              {order.paymentProofUrl ? <PhotoPlaceholder uri={fileUrl(order.paymentProofUrl)} height={180} /> : null}
+              <AppText size={fontSize.sm} lineHeight={1.6} color={colors.textMuted}>
+                اتأكد إن التحويل وصل محفظتك فعلاً قبل ما تسلّم.
+              </AppText>
+            </View>
+          ) : (
+            <Notice tone="neutral">
+              العميل لسه مارفعش صورة التحويل. لو الفلوس وصلت محفظتك فعلاً، أكّد تحت وسلّم عادي
+            </Notice>
+          )
         ) : null}
         {submitted && !got ? <FieldError message="أكّد إنك استلمت الفلوس الأول" /> : null}
       </Card>
@@ -176,7 +214,6 @@ export default function CourierDeliverScreen() {
 
 const styles = StyleSheet.create({
   body: { padding: spacing.lg, gap: spacing.lg },
-  ltr: { writingDirection: 'ltr' },
   due: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -189,6 +226,7 @@ const styles = StyleSheet.create({
   },
   grid: { flexDirection: 'row', gap: spacing.md },
   opt: { height: 48 },
+  proof: { gap: spacing.sm },
   gotBox: { paddingVertical: spacing.xs, paddingHorizontal: spacing.lg, borderRadius: radii.md, backgroundColor: colors.background },
   earn: { gap: spacing.xs, paddingVertical: spacing.lg, paddingHorizontal: spacing.xl, borderRadius: radii.button, backgroundColor: colors.primaryTint },
   earnNote: { marginTop: 2 },

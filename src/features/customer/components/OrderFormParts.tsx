@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import type { PaymentMethod } from '@/api/orders';
 import { HomeIcon } from '@/components/icons';
 import { AppText, OptionButton } from '@/components/ui';
-import type { DraftDropoff } from '@/store/orderDraft';
+import { type DraftDropoff, hasPoint } from '@/store/orderDraft';
 import { colors, fontSize, radii, spacing } from '@/theme';
 
 /** "كاش / تحويل للمندوب" two-choice grid (07, 08). */
@@ -24,10 +24,28 @@ export function addressDetails(a: DraftDropoff): string {
     .join('، ');
 }
 
-/** Delivery address row → 09-MapPick (end point). Without an address it asks the customer to pick one. */
-export function DeliveryAddressRow({ address, compact, error }: { address: DraftDropoff | null; compact?: boolean; error?: string | null }) {
-  const open = () => router.push({ pathname: '/map-pick', params: { mode: 'end' } });
-  const details = address ? addressDetails(address) : '';
+/**
+ * Delivery address row → 09-MapPick (end point). Without an address it asks the customer to pick one.
+ * `textOnlyAllowed`: the map screen also offers "type the address without the map"; `kind` = which order screen
+ * opened it (shops / anything — the map screen goes back there).
+ */
+export function DeliveryAddressRow({
+  address,
+  compact,
+  error,
+  textOnlyAllowed,
+  kind = 'shops',
+}: {
+  address: DraftDropoff | null;
+  compact?: boolean;
+  error?: string | null;
+  textOnlyAllowed?: boolean;
+  kind?: 'shops' | 'anything' | 'anywhere';
+}) {
+  // "from anywhere" always opens with its kind: the map screen then requires a map point (no typed-only address)
+  const open = () =>
+    router.push({ pathname: '/map-pick', params: textOnlyAllowed || kind === 'anywhere' ? { mode: 'end', kind } : { mode: 'end' } });
+  const details = address ? [addressDetails(address), hasPoint(address) ? '' : 'من غير خريطة'].filter(Boolean).join(' · ') : '';
   return (
     <View style={styles.wrap}>
       <Pressable onPress={open} accessibilityRole="button" style={[styles.address, compact && styles.addressCompact, error ? styles.addressError : null]}>
@@ -41,11 +59,11 @@ export function DeliveryAddressRow({ address, compact, error }: { address: Draft
             {address ? address.address : 'حدد مكان التوصيل'}
           </AppText>
           <AppText size={fontSize.sm} color={colors.textMuted} numberOfLines={1}>
-            {address ? details || address.landmark : 'اختار المكان على الخريطة'}
+            {address ? details || address.landmark : textOnlyAllowed ? 'على الخريطة أو اكتبه بإيدك' : 'اختار المكان على الخريطة'}
           </AppText>
         </View>
         <AppText size={compact ? fontSize.sm : fontSize.body2} weight="bold" color={colors.primary}>
-          {address ? (compact ? 'غيّر' : 'غيّر من الخريطة') : 'حدد'}
+          {address ? 'غيّر' : 'حدد'}
         </AppText>
       </Pressable>
       {error ? (

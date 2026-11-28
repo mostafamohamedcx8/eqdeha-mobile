@@ -1,8 +1,11 @@
 import * as Location from 'expo-location';
+import * as Notifications from '@/realtime/pushNotifications';
+import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 
 import type { NotificationSocketMessage } from '@/api/notifications';
+import { notificationTarget } from '@/features/notifications/notificationView';
 import { useCourier } from '@/store/courier';
 import { useNotifications } from '@/store/notifications';
 import { usePoints } from '@/store/points';
@@ -10,7 +13,8 @@ import { useSession } from '@/store/session';
 import { showErrorPopup } from '@/utils/alert';
 import { resetTo } from '@/utils/nav';
 
-import { DEST, socket, SOCKET_URL, useSocketEvent, useSocketStatus } from './socket';
+import { alertNotification, notificationFromResponse, registerForPush } from './notificationAlerts';
+import { DEST, socket, SOCKET_URL, useSocketEvent, useSocketStatus, type OrderSocketMessage } from './socket';
 
 /** How often an online courier reports where they are (memory only on the server; feed distance + live tracking). */
 const LOCATION_EVERY_MS = 15_000;
@@ -78,8 +82,41 @@ export function RealtimeProvider() {
     }
   }, [allowed, token]);
   useSocketEvent<NotificationSocketMessage>(allowed ? DEST.notifications : null, (m) => {
-    if (m.notification) useNotifications.getState().received(m.notification, m.unreadCount);
+    if (!m.notification) return;
+    useNotifications.getState().received(m.notification, m.unreadCount);
+    alertNotification(m.notification); // pop-up + sound, like other apps
   });
+  // An order was closed: the server marked its notifications read → refresh the list + bell count.
+  useSocketEvent<OrderSocketMessage>(allowed ? DEST.orders : null, (m) => {
+    if (m.event === 'STATUS_CHANGED' && m.status === 'closed') useNotifications.getState().load();
+  });
+
+  // Signed in: notification permission (Android 13+ / iOS) + this phone's push token to the backend, so
+  // notifications reach the phone with sound even when the app is closed.
+  useEffect(() => {
+    if (allowed) registerForPush();
+  }, [allowed, token]);
+
+  // Tapping a system notification → mark it read and open its target (order, wallet…).
+  const role = user?.role === 'courier' ? 'courier' : 'customer';
+  useEffect(() => {
+    if (Platform.OS === 'web' || !allowed) return;
+    const open = (r: Notifications.NotificationResponse | null) => {
+      const n = notificationFromResponse(r);
+      if (!n) return;
+      useNotifications.getState().markRead(n.id);
+      const to = notificationTarget(n, role);
+      if (to) router.push(to);
+    };
+    // the tap that opened the app from fully closed
+    const first = Notifications.getLastNotificationResponse();
+    if (first) {
+      open(first);
+      Notifications.clearLastNotificationResponse();
+    }
+    const sub = Notifications.addNotificationResponseReceivedListener(open);
+    return () => sub.remove();
+  }, [allowed, role]);
 
   useEffect(() => {
     socket.onAuthFailure = (f) => endSession(f.code);

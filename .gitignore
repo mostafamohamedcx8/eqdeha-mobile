@@ -41,3 +41,14 @@ example
 # generated native folders
 /ios
 /android
+
+# Firebase service-account keys (FCM V1) — secret, never commit
+*firebase-adminsdk*.json
+fcm-service-account*.json
+
+# Firebase client config (has an API key) — kept local / in EAS secrets
+google-services.json
+GoogleService-Info.plist
+
+# IDE
+.idea/

@@ -60,7 +60,7 @@ export default function CourierPendingScreen() {
 
   const backToLogin = async () => {
     await signOut(); // the needs_fix token is dropped; nothing stored for "wait"
-    resetTo({ pathname: '/login', params: { role: 'courier' } });
+    resetTo('/login');
   };
 
   return (

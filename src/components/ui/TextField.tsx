@@ -12,8 +12,8 @@ export type TextFieldProps = Omit<TextInputProps, 'style'> & {
   error?: string | null;
   /** Icon shown at the end side of the box (left in RTL), e.g. calendar. */
   trailing?: React.ReactNode;
-  /** md = 52px white box; sm = 48px beige box used inside cards. */
-  size?: 'md' | 'lg' | 'sm' | 'xs';
+  /** md = 52px white box; sm = 48px beige box used inside cards; xxs = 42px compact box (09-MapPick sheet). */
+  size?: 'md' | 'lg' | 'sm' | 'xs' | 'xxs';
   /** Trailing element is a button (eye toggle) instead of a decorative icon. */
   trailingInteractive?: boolean;
   /** Input content that is always LTR (email, wallet, phone). */
@@ -28,7 +28,7 @@ export const TextField = forwardRef<TextInputInstance, TextFieldProps>(function 
   const s = sizeStyles[size];
   const border = inputBorder(focused, !!error);
   // keep text from shifting when the border gets thicker
-  const pad = spacing.xxl - (border.borderWidth - 1);
+  const pad = (size === 'xxs' ? spacing.ml : spacing.xxl) - (border.borderWidth - 1);
 
   return (
     <Field label={label} required={required} hint={hint} error={error}>
@@ -72,6 +72,7 @@ const sizeStyles = StyleSheet.create({
   lg: { height: sizes.inputLg, borderRadius: radii.input, fontSize: 16, backgroundColor: colors.surface },
   sm: { height: 48, borderRadius: radii.md, fontSize: 15, backgroundColor: colors.background },
   xs: { height: 46, borderRadius: radii.md, fontSize: 14, backgroundColor: colors.background },
+  xxs: { height: 42, borderRadius: radii.md, fontSize: 13, backgroundColor: colors.background },
 });
 
 const styles = StyleSheet.create({

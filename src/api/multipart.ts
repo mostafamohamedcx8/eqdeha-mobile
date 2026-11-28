@@ -26,3 +26,16 @@ export async function appendImage(form: FormData, field: string, uri: string) {
   // React Native's FormData accepts { uri, name, type } for files.
   form.append(field, { uri, name: `${field}.${ext}`, type } as unknown as Blob);
 }
+
+/** Append a voice recording: a Blob on web (webm from the browser recorder), `{ uri, name, type }` on phones (m4a). */
+export async function appendAudio(form: FormData, field: string, uri: string) {
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(uri)).blob();
+    const ext = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+    form.append(field, blob, `${field}.${ext}`);
+    return;
+  }
+  const ext = uri.split('?')[0].split('.').pop()?.toLowerCase() || 'm4a';
+  const type = ext === 'webm' ? 'audio/webm' : ext === '3gp' ? 'audio/3gpp' : 'audio/mp4';
+  form.append(field, { uri, name: `${field}.${ext}`, type } as unknown as Blob);
+}

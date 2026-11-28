@@ -3,42 +3,44 @@ import { Image } from 'expo-image';
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
-import { ApiError, errorMessage } from '@/api/client';
+import { errorMessage } from '@/api/client';
 import { uploadInvoice } from '@/api/courier';
 import { ReceiptIcon } from '@/components/icons';
 import { AppText, Button, Card, FieldError, FooterBar, PhotoPlaceholder, ScreenContainer, SectionTitle, TopBar } from '@/components/ui';
+import { requestText, ServerVoice } from '@/components/VoiceNote';
 import { idParam, useCourierOrder } from '@/features/courier/useCourierOrder';
-import { orderLabel, timeText } from '@/features/orders/orderView';
+import { orderLabel, placeName, timeText } from '@/features/orders/orderView';
 import { colors, fonts, fontSize, radii, spacing } from '@/theme';
 import { showErrorPopup } from '@/utils/alert';
 import { ar, money } from '@/utils/format';
-import { getMyLocation } from '@/utils/location';
+import { quietLocation } from '@/utils/location';
 import { goBack } from '@/utils/nav';
 import { pickImage } from '@/utils/pickImage';
 import { onlyDigits } from '@/utils/validation';
 
 type Row = { name: string; price: string; substitute: boolean };
-type Shot = { uri: string; takenAt: string; lat: number; lng: number };
+/** The camera photo; lat/lng = where it was taken when the phone already knows it (info only). */
+type Shot = { uri: string; takenAt: string; lat: number | null; lng: number | null };
 
 const emptyRow = (): Row => ({ name: '', price: '', substitute: false });
 
 /**
- * 28-CInvoice (`?id=<order>&stop=<stopId>`; no stop = the one invoice of an anything order): camera photo with
- * GPS + time, items and prices → POST /courier/orders/{id}/invoices. Sending the same stop again replaces it.
+ * 28-CInvoice (`?id=<order>&stop=<stopId>`; no stop = the one invoice of an anything order): one camera photo of the
+ * items with the shop, items and prices → POST /courier/orders/{id}/invoices. Sending the same stop again replaces
+ * it. No location / time rule: the photo's GPS + time are attached when the phone has them (info only).
  */
 export default function CourierInvoiceScreen() {
-  const params = useLocalSearchParams<{ id?: string; stop?: string }>();
+  const params = useLocalSearchParams<{ id?: string; stop?: string; place?: string }>();
   const id = idParam(params.id);
   const stopId = idParam(params.stop);
+  const placeParam = idParam(params.place);
   const { order, invoices, error } = useCourierOrder(id, { poll: false });
 
   const [photo, setPhoto] = useState<Shot | null>(null);
-  const [locating, setLocating] = useState(false);
   const [paper, setPaper] = useState<string | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [sending, setSending] = useState(false);
-  const [photoServerError, setPhotoServerError] = useState<string | null>(null);
 
   if (id == null || !order) {
     return (
@@ -55,53 +57,51 @@ export default function CourierInvoiceScreen() {
   }
 
   const stop = order.stops.find((s) => s.id === stopId) ?? null;
-  const previous = invoices.find((i) => i.stopId === (stop?.id ?? null));
+  // anything orders: one invoice per place (1..placesCount)
+  const places = order.type === 'anything' ? (order.placesCount ?? 1) : 1;
+  const placeNo = order.type === 'anything' ? (placeParam ?? 1) : undefined;
+  const previous = stop ? invoices.find((i) => i.stopId === stop.id) : invoices.find((i) => i.stopId == null && (i.placeNo ?? 1) === placeNo);
   // start from the invoice already sent for this stop (replacing it), else one empty row
   const shown = rows ?? (previous ? previous.items.map((i) => ({ name: i.name, price: String(i.price), substitute: i.isSubstitute })) : [emptyRow()]);
-  const filled = shown.filter((r) => r.name.trim() && Number(r.price) > 0);
-  const total = filled.reduce((s, r) => s + Number(r.price), 0);
-  const photoError = photoServerError ?? (submitted && !photo ? 'لازم تصوّر الحاجة قدام المحل' : null);
-  const itemsError = submitted && filled.length === 0 ? 'ضيف صنف واحد على الأقل بسعره' : null;
-  const title = stop?.shopName ?? 'طلبك';
-  const of = order.type === 'shops' ? order.stops.length : 1;
+  // a row counts when it has a name; an empty price = 0 (free / nothing to pay). No rows = a 0 EGP invoice.
+  const filled = shown.filter((r) => r.name.trim());
+  const total = filled.reduce((s, r) => s + (Number(r.price) || 0), 0);
+  const nameless = shown.some((r) => !r.name.trim() && Number(r.price) > 0);
+  const itemsError = submitted && nameless ? 'اكتب اسم الصنف اللي ليه سعر' : null;
+  const title = stop?.shopName ?? placeName(placeNo, places);
+  const of = order.type === 'shops' ? order.stops.length : places;
   const back = () => goBack({ pathname: '/courier-chat', params: { id: String(order.id) } });
 
   const shoot = async () => {
     const uri = await pickImage({ source: 'camera' });
     if (!uri) return;
     const takenAt = new Date().toISOString();
-    setLocating(true);
-    const at = await getMyLocation({ precise: true });
-    setLocating(false);
-    if (!at) return; // the popup already asked for the location
-    setPhoto({ uri, takenAt, lat: at.lat, lng: at.lng });
-    setPhotoServerError(null);
+    setPhoto({ uri, takenAt, lat: null, lng: null });
+    // where it was taken, if the phone already knows (never blocks or asks)
+    const at = await quietLocation();
+    if (at) setPhoto((p) => (p && p.uri === uri ? { ...p, lat: at.lat, lng: at.lng } : p));
   };
 
   const setRow = (i: number, patch: Partial<Row>) => setRows(shown.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const send = async () => {
     setSubmitted(true);
-    if (!photo || filled.length === 0 || sending) return;
+    if (nameless || sending) return;
     setSending(true);
     try {
       await uploadInvoice(order.id, {
         stopId: stop?.id,
-        items: filled.map((r) => ({ name: r.name.trim(), price: Number(r.price), isSubstitute: r.substitute })),
-        photoUri: photo.uri,
-        photoLat: photo.lat,
-        photoLng: photo.lng,
-        photoTakenAt: photo.takenAt,
+        placeNo,
+        items: filled.map((r) => ({ name: r.name.trim(), price: Number(r.price) || 0, isSubstitute: r.substitute })),
+        photoUri: photo?.uri ?? null,
+        photoLat: photo?.lat ?? null,
+        photoLng: photo?.lng ?? null,
+        photoTakenAt: photo?.takenAt ?? null,
         receiptPhotoUri: paper,
       });
       router.back();
     } catch (e) {
-      if (e instanceof ApiError && (e.code === 'INVOICE_PHOTO_STALE' || e.code === 'INVOICE_TOO_FAR')) {
-        setPhoto(null);
-        setPhotoServerError(e.message);
-      } else {
-        showErrorPopup(errorMessage(e));
-      }
+      showErrorPopup(errorMessage(e));
     } finally {
       setSending(false);
     }
@@ -114,7 +114,7 @@ export default function CourierInvoiceScreen() {
         <TopBar
           title={`فاتورة ${title}`}
           titleSize={fontSize.h4}
-          subtitle={of > 1 ? `محل ${ar(stop?.seq ?? 1)} من ${ar(of)} · أوردر ${orderLabel(order.orderNumber, order.id)}` : `أوردر ${orderLabel(order.orderNumber, order.id)}`}
+          subtitle={of > 1 ? `${stop ? 'محل' : 'مكان'} ${ar(stop?.seq ?? placeNo ?? 1)} من ${ar(of)} · أوردر ${orderLabel(order.orderNumber, order.id)}` : `أوردر ${orderLabel(order.orderNumber, order.id)}`}
           onBack={back}
           paddingTop={48}
           paddingBottom={14}
@@ -143,7 +143,7 @@ export default function CourierInvoiceScreen() {
           <PhotoPlaceholder uri={photo.uri} height={150}>
             <View style={styles.stamp}>
               <AppText size={11} color={colors.surface}>
-                {`✓ اتصورت · ${timeText(photo.takenAt)} · GPS`}
+                {`✓ اتصورت · ${timeText(photo.takenAt)}`}
               </AppText>
             </View>
             <Pressable onPress={shoot} accessibilityRole="button" style={styles.reshoot}>
@@ -154,36 +154,28 @@ export default function CourierInvoiceScreen() {
           </PhotoPlaceholder>
         ) : (
           <>
-            <View style={[styles.viewfinder, photoError && styles.viewfinderError]}>
-              <View style={styles.gps}>
-                <View style={styles.gpsDot} />
-                <AppText size={11} color={colors.surface}>
-                  {locating ? 'بنحدد مكانك...' : 'GPS لازم يكون شغال · جوه المحل'}
-                </AppText>
-              </View>
+            <View style={styles.viewfinder}>
               <View style={styles.frame}>
                 <AppText size={fontSize.sm} color={colors.surface} center>
-                  خلّي الحاجة واسم المحل باينين
+                  صوّر الحاجة مع المحل في صورة واحدة
                 </AppText>
               </View>
-              <Pressable onPress={shoot} disabled={locating} accessibilityRole="button" accessibilityLabel="صوّر" style={styles.shutter}>
-                {locating ? <ActivityIndicator color={colors.primary} /> : null}
-              </Pressable>
+              <Pressable onPress={shoot} accessibilityRole="button" accessibilityLabel="صوّر" style={styles.shutter} />
             </View>
             <AppText size={fontSize.sm} color={colors.textMuted} center>
-              الصورة بتتاخد من الكاميرا دلوقتي بس، مينفعش من المعرض
+              الصورة اختيارية، ولو هتصوّر بتتاخد من الكاميرا دلوقتي بس
             </AppText>
           </>
         )}
-        {photoError ? <FieldError message={photoError} center /> : null}
       </Card>
 
       <Card padding={spacing.xl} gap={spacing.ml}>
         <SectionTitle>اللي اشتريته وسعره</SectionTitle>
         <View style={styles.requested}>
           <AppText size={fontSize.sm} color={colors.textMuted}>
-            {`العميل طالب: ${stop?.requestText ?? order.description ?? ''}`}
+            {`العميل طالب: ${stop ? requestText(stop.requestText, !!stop.voiceNote) : requestText(order.description, !!order.voiceNote)}`}
           </AppText>
+          {(stop ? stop.voiceNote : order.voiceNote) ? <ServerVoice note={(stop ? stop.voiceNote : order.voiceNote)!} tone="plain" /> : null}
         </View>
         {shown.map((r, i) => (
           <View key={i} style={styles.itemRow}>
@@ -260,20 +252,6 @@ const styles = StyleSheet.create({
   body: { padding: spacing.lg, gap: spacing.lg },
   viewfinder: { height: 190, borderRadius: radii.input, backgroundColor: colors.text, alignItems: 'center', justifyContent: 'center' },
   viewfinderError: { borderWidth: 2, borderColor: colors.danger },
-  // top-right (= start side in RTL)
-  gps: {
-    position: 'absolute',
-    top: 10,
-    start: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: spacing.xs,
-    paddingHorizontal: spacing.md,
-    paddingVertical: 3,
-    borderRadius: 8,
-    backgroundColor: colors.gpsBadge,
-  },
-  gpsDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.success },
   frame: { width: 150, height: 110, borderWidth: 2, borderStyle: 'dashed', borderColor: colors.surface, borderRadius: radii.md, alignItems: 'center', justifyContent: 'center', padding: spacing.sm },
   shutter: {
     position: 'absolute',
@@ -291,7 +269,7 @@ const styles = StyleSheet.create({
   stamp: { position: 'absolute', bottom: 8, start: 8, paddingHorizontal: spacing.md, paddingVertical: 3, borderRadius: 8, backgroundColor: colors.text },
   // top-left (= end side in RTL)
   reshoot: { position: 'absolute', top: 8, end: 8, height: 30, paddingHorizontal: spacing.ml, borderRadius: 8, backgroundColor: colors.surface, justifyContent: 'center' },
-  requested: { paddingVertical: spacing.md, paddingHorizontal: spacing.ml, borderRadius: 10, backgroundColor: colors.background },
+  requested: { paddingVertical: spacing.md, paddingHorizontal: spacing.ml, borderRadius: 10, backgroundColor: colors.background, gap: spacing.sm },
   itemRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
   input: {
     height: 44,

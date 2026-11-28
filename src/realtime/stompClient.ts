@@ -57,8 +57,12 @@ const unescapeHeader = (v: string) => v.replace(/\\(.)/g, (_, ch: string) => ({ 
 
 function encode(command: string, headers: Record<string, string>, body = ''): ArrayBuffer {
   const escape = command !== 'CONNECT'; // STOMP 1.2: no escaping in CONNECT / CONNECTED
-  const lines = Object.entries(headers).map(([k, v]) => `${k}:${escape ? escapeHeader(v) : v}`);
-  return utf8(`${command}\n${lines.join('\n')}\n\n${body}\0`);
+  // each header line ends with \n, then ONE blank line; a frame without headers (DISCONNECT) must not get an extra
+  // blank line — the server would read it as a body ("DISCONNECT shouldn't have a payload")
+  const head = Object.entries(headers)
+    .map(([k, v]) => `${k}:${escape ? escapeHeader(v) : v}\n`)
+    .join('');
+  return utf8(`${command}\n${head}\n${body}\0`);
 }
 
 /** One frame per WebSocket message; null for heart-beats (just EOLs). */

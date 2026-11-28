@@ -14,12 +14,15 @@ import { showErrorPopup, showInfo } from '@/utils/alert';
 import { ar, money } from '@/utils/format';
 import { resetTo } from '@/utils/nav';
 
+
+import { ReceivedCard } from '../components/ReceivedCard';
+
 /** 16-Delivered (`?id=`): done + rate the courier (stars, tags, comment) → POST /orders/{id}/rating. */
 export default function DeliveredScreen() {
   const inset = useDesignInsets();
   const params = useLocalSearchParams<{ id?: string }>();
   const id = useOrderIdParam(params.id);
-  const { order, error } = useCustomerOrder(id, { poll: false });
+  const { order, error, setOrder } = useCustomerOrder(id, { poll: false });
   const [total, setTotal] = useState<number | null>(null);
   const [stars, setStars] = useState(5);
   const [tags, setTags] = useState<RatingTag[]>(['FAST']);
@@ -91,6 +94,7 @@ export default function DeliveredScreen() {
           )}
         </View>
       }>
+      <ReceivedCard order={order} onChange={setOrder} />
       <View style={styles.hero}>
         <View style={styles.ring}>
           <View style={styles.core}>
@@ -140,7 +144,7 @@ export default function DeliveredScreen() {
       ) : null}
 
       <Pressable
-        onPress={() => showInfo('في مشكلة في الأوردر؟', 'فريق الدعم هيتواصل معاك على رقمك في أقرب وقت.')}
+        onPress={() => (id != null ? router.push({ pathname: '/support-new', params: { order: String(id) } }) : router.push('/support'))}
         accessibilityRole="button"
         style={styles.problem}>
         <InfoIcon size={18} color={colors.dangerStrong} />

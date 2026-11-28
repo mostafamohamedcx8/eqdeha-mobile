@@ -4,5 +4,11 @@
  */
 export const MAX_SHOPS = 5;
 
-/** "+ / −" step of the anything-order fee. */
-export const FEE_STEP = 5;
+/** Fallback "+ / −" step of a negotiable fee; the server sends the real one (`feeStep`, config fee_step = 1 EGP). */
+export const FEE_STEP = 1;
+
+/** First backend field error about the delivery address (`dropoff`, `dropoff.building`, `dropoff.lat`…). */
+export function dropoffFieldError(fieldErrors: Record<string, string>): string | undefined {
+  const key = Object.keys(fieldErrors).find((k) => k === 'dropoff' || k.startsWith('dropoff.'));
+  return key ? fieldErrors[key] : undefined;
+}

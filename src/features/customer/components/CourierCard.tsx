@@ -9,7 +9,7 @@ import { ar } from '@/utils/format';
 
 /**
  * White courier card in the 12-Tracking header: info + chat (with unread badge).
- * No call button: the backend never gives the customer the courier's phone (privacy rule) — use the chat.
+ * Calling the courier is in the chat header (13-Chat), while the order is in progress.
  */
 export function CourierCard({ courier, unread, orderId }: { courier: CourierView; unread: number; orderId: number }) {
   return (

@@ -1,50 +1,117 @@
-import { router } from 'expo-router';
-import { Image } from 'expo-image';
-import { useState } from 'react';
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
+import { errorMessage } from '@/api/client';
 import {
-  AppText,
-  BackButton,
-  Button,
-  Card,
-  FieldError,
-  Header,
-  ScreenContainer,
-  Segmented,
-} from '@/components/ui';
-import { courierMeResponse, courierWalletResponse } from '@/mocks/courier';
-import { type WalletView, useCourier, walletView } from '@/store/courier';
-import { colors, fonts, fontSize, radii, spacing } from '@/theme';
+  type Balance,
+  type CommissionPayment,
+  getBalance,
+  getPayTo,
+  type LedgerItem,
+  type LedgerType,
+  listCommissionPayments,
+  type PayTo,
+} from '@/api/courier';
+import { AppText, BackButton, Card, Header, ScreenContainer } from '@/components/ui';
+import { dateText, orderLabel } from '@/features/orders/orderView';
+import { CommissionPayCard } from '../components/CommissionPayCard';
+import { useCourier } from '@/store/courier';
+import { colors, fontSize, radii, spacing } from '@/theme';
 import { ar, money } from '@/utils/format';
-import { copyText } from '@/utils/phone';
-import { pickImage } from '@/utils/pickImage';
-import { onlyDigits } from '@/utils/validation';
 
-/** 30-CWallet (tab: المحفظة). Dev tabs in the header preview normal / suspended / payment sent. */
+const PAGE = 20;
+
+const TITLES: Record<LedgerType, string> = {
+  commission: 'عمولة التطبيق',
+  payment: 'سداد عمولة',
+  advance: 'سلفة',
+  advance_closed: 'قفل السلفة',
+  points_redeem: 'استبدال نقاط',
+  points_discount: 'خصم نقاط لعميل (التطبيق دفعه)',
+};
+
+/** "+١٥ ج" / "−٥ ج" / "٠ ج" — a signed amount. */
+const signed = (v: number) => (v > 0 ? `+${money(v)}` : v < 0 ? `−${money(-v)}` : money(0));
+
+/**
+ * 30-CWallet (tab: المحفظة): my account with the app — GET /courier/balance.
+ * Balance = Σ ledger: each delivery's commission is taken off (negative = I owe the app); customers' points
+ * discounts and my point redemptions are added. At minBalance (−debt_limit, e.g. −١٠٠) no new orders until it's
+ * paid: transfer to the app's Vodafone Cash / InstaPay (dashboard settings) and upload the screenshot here
+ * (CommissionPayCard); the admin confirms it in the dashboard → the debt goes down and the account works again.
+ */
 export default function CourierWalletScreen() {
-  const me = courierMeResponse.data;
-  const w = courierWalletResponse.data;
-  const c = useCourier();
-  const view = walletView(c);
-  const debt = view === 'ok' ? c.debt : Math.max(c.debt, w.stopAt);
-  const pct = Math.min(100, (debt / w.stopAt) * 100);
-  const [amount, setAmount] = useState(String(debt));
-  const [proof, setProof] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
+  const status = useCourier((s) => s.me?.debtStatus ?? 'ok');
+  const loadMe = useCourier((s) => s.loadMe);
+  const [data, setData] = useState<Balance | null>(null);
+  const [items, setItems] = useState<LedgerItem[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [payTo, setPayTo] = useState<PayTo | null>(null);
+  const [lastPayment, setLastPayment] = useState<CommissionPayment | null>(null);
 
-  const amountError = submitted && !(Number(amount) > 0) ? 'اكتب المبلغ اللي حوّلته' : null;
-  const proofError = submitted && !proof ? 'ارفع صورة التحويل' : null;
+  const loadPayments = useCallback(() => {
+    getPayTo().then(setPayTo).catch(() => {});
+    listCommissionPayments(0, 1)
+      .then((p) => setLastPayment(p.items[0] ?? null))
+      .catch(() => {});
+  }, []);
 
-  const submit = () => {
-    setSubmitted(true);
-    if (!(Number(amount) > 0) || !proof) return;
-    c.submitPayment();
+  const reload = useCallback(() => {
+    loadMe();
+    getBalance(0, PAGE)
+      .then((b) => {
+        setData(b);
+        setItems(b.history.items);
+      })
+      .catch(() => {});
+  }, [loadMe]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      loadMe();
+      loadPayments();
+      getBalance(0, PAGE)
+        .then((b) => {
+          if (!active) return;
+          setData(b);
+          setItems(b.history.items);
+          setError(null);
+        })
+        .catch((e) => {
+          if (active) setError(errorMessage(e));
+        });
+      return () => {
+        active = false;
+      };
+    }, [loadMe, loadPayments]),
+  );
+
+  const more = async () => {
+    if (!data?.history.hasNext || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const next = await getBalance(data.history.page + 1, PAGE);
+      setData(next);
+      setItems((old) => [...old, ...next.history.items.filter((i) => !old.some((o) => o.id === i.id))]);
+    } catch {
+      // keep what is shown
+    } finally {
+      setLoadingMore(false);
+    }
   };
+
+  const balance = data?.balance ?? 0;
+  const min = data?.minBalance ?? -100;
+  const pct = balance < 0 && min < 0 ? Math.min(100, (balance / min) * 100) : 0;
+  const blocked = status !== 'ok';
 
   return (
     <ScreenContainer
       statusBar="light"
+      onEndReached={more}
       header={
         <Header paddingTop={48} paddingBottom={18} paddingHorizontal={spacing.xxl} radius={26} gap={spacing.lg}>
           <View style={styles.topRow}>
@@ -53,25 +120,17 @@ export default function CourierWalletScreen() {
               محفظتي
             </AppText>
           </View>
-          {__DEV__ ? (
-            <Segmented<WalletView>
-              tone="onPrimarySm"
-              value={view}
-              onChange={c.setWalletPreview}
-              options={[
-                { value: 'ok', label: 'عادي' },
-                { value: 'stop', label: 'موقوف' },
-                { value: 'pend', label: 'بعت السداد' },
-              ]}
-            />
-          ) : null}
-          <View style={styles.debtBlock}>
+          <View style={styles.balanceBlock}>
             <AppText size={fontSize.body2} color={colors.textOnPrimaryMuted}>
-              عليك للتطبيق (عمولة)
+              {balance < 0 ? 'رصيدك مع التطبيق (عمولة عليك)' : 'رصيدك مع التطبيق'}
             </AppText>
-            <AppText size={38} weight="extrabold" lineHeight={1.2} color={debt >= w.stopAt ? colors.dangerSoft : colors.textOnPrimary}>
-              {`−${money(debt)}`}
-            </AppText>
+            {data ? (
+              <AppText size={38} weight="extrabold" lineHeight={1.2} color={blocked ? colors.dangerSoft : colors.textOnPrimary}>
+                {signed(balance)}
+              </AppText>
+            ) : (
+              <ActivityIndicator color={colors.textOnPrimary} />
+            )}
             <View style={styles.track}>
               <View style={[styles.fill, { width: `${pct}%`, backgroundColor: pct >= 80 ? colors.danger : colors.accent }]} />
             </View>
@@ -80,165 +139,103 @@ export default function CourierWalletScreen() {
                 ٠
               </AppText>
               <AppText size={fontSize.xs} color={colors.textOnPrimaryMuted}>
-                {`الحساب بيقف عند −${ar(w.stopAt)}`}
+                {`الحساب بيقف عند −${ar(Math.abs(min))} ج`}
               </AppText>
             </View>
           </View>
         </Header>
       }
       contentStyle={styles.body}>
-      {view === 'stop' ? (
+      {blocked ? (
         <View style={styles.stopped}>
           <AppText size={fontSize.body2} lineHeight={1.6} color={colors.dangerDeep}>
             <AppText size={fontSize.body2} weight="bold" color={colors.dangerDeep}>
               حسابك واقف.
             </AppText>{' '}
-            كمّل الأوردرات اللي معاك، وبعدها مش هتشوف أوردرات جديدة لحد ما تسدد وتتأكد.
-          </AppText>
-        </View>
-      ) : null}
-      {view === 'pend' ? (
-        <View style={styles.pending}>
-          <View style={styles.pendingDot} />
-          <AppText size={fontSize.body2} lineHeight={1.6} color={colors.warningText} style={styles.flex}>
-            {`بعت إثبات سداد ${money(Number(amount) || w.stopAt)}. اتفتحلك سلفة ${ar(w.advance)} ج وحسابك رجع يشتغل لحد ما الإدارة تأكد وتصفّي حسابك.`}
+            {status === 'suspended_pending'
+              ? 'عمولة الأوردر اللي معاك هتوصّل رصيدك للحد. كمّله، ومش هتشوف أوردرات جديدة لحد ما تسدد العمولة.'
+              : 'رصيدك وصل للحد. سدّد العمولة وارفع صورة التحويل تحت، وأول ما الإدارة تأكدها حسابك يرجع يشتغل.'}
           </AppText>
         </View>
       ) : null}
 
-      <View style={styles.stats}>
-        {[
-          { l: 'النهارده', v: money(me.earnings.today) },
-          { l: 'الأسبوع', v: money(me.earnings.week) },
-          { l: 'عمولة الشهر', v: money(me.monthCommission), danger: true },
-        ].map((s) => (
-          <View key={s.l} style={styles.stat}>
-            <AppText size={fontSize.xs} color={colors.textMuted} center>
-              {s.l}
-            </AppText>
-            <AppText size={fontSize.xl} weight="extrabold" color={s.danger ? colors.dangerText : colors.text} center>
-              {s.v}
-            </AppText>
-          </View>
-        ))}
-      </View>
-
-      <Card padding={spacing.xl} gap={spacing.ml}>
+      <Card padding={spacing.xl} gap={spacing.md}>
         <AppText size={fontSize.lg} weight="extrabold">
-          سدّد العمولة
+          الرصيد بيتحسب إزاي؟
         </AppText>
-        {w.payTo.map((p) => (
-          <View key={p.code} style={styles.account}>
-            <View style={[styles.badge, p.code === 'IP' ? styles.badgeIp : styles.badgeVc]}>
-              <AppText size={fontSize.body2} weight="extrabold" color={p.code === 'IP' ? colors.ipText : colors.dangerText}>
-                {p.code}
-              </AppText>
-            </View>
-            <View style={styles.flex}>
-              <AppText size={fontSize.sm} color={colors.textMuted}>
-                {p.label}
-              </AppText>
-              <AppText size={fontSize.md} weight="bold" style={styles.ltr}>
-                {p.value}
-              </AppText>
-            </View>
-            <Button variant="secondary" title="نسخ" textSize={12} textColor={colors.primary} onPress={() => copyText(p.value, p.code === 'IP' ? 'العنوان' : 'الرقم')} style={styles.copy} />
-          </View>
-        ))}
-        <View style={styles.payRow}>
-          <TextInput
-            value={amount ? `${ar(amount)} ج` : ''}
-            onChangeText={(t) => setAmount(onlyDigits(t).slice(0, 5))}
-            keyboardType="number-pad"
-            accessibilityLabel="المبلغ اللي حوّلته"
-            placeholder="المبلغ"
-            placeholderTextColor={colors.placeholder}
-            style={[styles.amount, amountError && styles.inputError]}
-          />
-          <Pressable
-            onPress={async () => {
-              const uri = await pickImage({ source: 'both' });
-              if (uri) setProof(uri);
-            }}
-            accessibilityRole="button"
-            style={[styles.proof, proofError && styles.inputError]}>
-            {proof ? <Image source={{ uri: proof }} style={StyleSheet.absoluteFill} contentFit="cover" /> : null}
-            <AppText size={fontSize.body2} weight="bold" color={proof ? colors.surface : colors.primary} style={proof ? styles.proofDone : undefined}>
-              {proof ? 'غيّر الصورة' : 'صورة التحويل'}
-            </AppText>
-          </Pressable>
-        </View>
-        {amountError || proofError ? <FieldError message={(amountError ?? proofError)!} /> : null}
-        <Button title="ابعت إثبات السداد" weight="extrabold" textSize={16} onPress={submit} style={styles.submit} />
-        <AppText size={fontSize.sm} lineHeight={1.6} color={colors.textMuted}>
-          {`أول ما ترفع صورة التحويل بيتفتحلك سلفة ${ar(w.advance)} ج تكمّل بيها شغل علطول، لحد ما الإدارة تأكد.`}
+        <AppText size={fontSize.body2} lineHeight={1.7} color={colors.textMuted}>
+          مع كل أوردر بتسلّمه، عمولة التطبيق بتتخصم من رصيدك (بالسالب). لو العميل استخدم نقاطه في التوصيل، التطبيق بيدفعلك
+          الخصم ده في رصيدك. لو رصيدك لسه قبل الحد تقدر تاخد أوردر أخير حتى لو عمولته هتعدّي الحد، وبعده الحساب بيقف لحد ما
+          تسدد وترفع صورة التحويل والإدارة تأكدها.
         </AppText>
       </Card>
 
-      <Card padding={spacing.xl} gap={0} style={styles.txCard}>
-        <AppText size={fontSize.lg} weight="extrabold" style={styles.txTitle}>
-          الحركات
+      <CommissionPayCard
+        payTo={payTo}
+        debt={Math.max(0, -balance)}
+        last={lastPayment}
+        onSent={(p) => {
+          setLastPayment(p);
+          reload();
+        }}
+      />
+
+      <AppText size={fontSize.lg} weight="extrabold">
+        حركة الرصيد
+      </AppText>
+      {error ? (
+        <AppText size={fontSize.body2} color={colors.dangerText} center>
+          {error}
         </AppText>
-        {c.transactions.map((t, i) => (
-          <View key={t.id} style={[styles.tx, i < c.transactions.length - 1 && styles.txBorder]}>
-            <View style={styles.flex}>
-              <AppText size={fontSize.body} weight="bold">
-                {t.title}
-              </AppText>
-              <AppText size={fontSize.sm} color={t.confirmed ? colors.successText : colors.textMuted}>
-                {t.sub}
-              </AppText>
-            </View>
-            <AppText size={fontSize.md} weight="extrabold" color={t.amount > 0 ? colors.successText : colors.dangerText}>
-              {`${t.amount > 0 ? '+' : '−'}${ar(String(Math.abs(t.amount)).replace('.', '٫'))} ج`}
+      ) : null}
+      {data && items.length === 0 ? (
+        <AppText size={fontSize.body2} color={colors.textMuted} center>
+          لسه مفيش حركة على رصيدك. أول ما تسلّم أوردر هتظهر هنا.
+        </AppText>
+      ) : null}
+      {items.map((i) => (
+        <View key={i.id} style={styles.row}>
+          <View style={styles.flex}>
+            <AppText size={fontSize.body} weight="bold">
+              {TITLES[i.type] ?? i.type}
+            </AppText>
+            <AppText size={fontSize.sm} color={colors.textMuted}>
+              {[i.orderId ? `أوردر ${orderLabel(null, i.orderId)}` : '', dateText(i.createdAt)].filter(Boolean).join(' · ')}
             </AppText>
           </View>
-        ))}
-      </Card>
+          <AppText size={fontSize.md} weight="extrabold" color={i.amount < 0 ? colors.dangerText : colors.successText}>
+            {signed(i.amount)}
+          </AppText>
+        </View>
+      ))}
+      {loadingMore ? <ActivityIndicator color={colors.primary} /> : null}
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
-  ltr: { writingDirection: 'ltr' },
+  body: { padding: spacing.xl, gap: spacing.lg },
   topRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.ml },
-  debtBlock: { alignItems: 'center', gap: spacing.xs },
+  balanceBlock: { alignItems: 'center', gap: spacing.xs },
   track: { alignSelf: 'stretch', height: 8, borderRadius: 4, backgroundColor: colors.primaryLight, overflow: 'hidden', flexDirection: 'row' },
   fill: { height: '100%' },
   trackLabels: { alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between' },
-  body: { padding: spacing.xl, gap: spacing.lg },
-  stopped: { paddingVertical: spacing.lg, paddingHorizontal: spacing.xl, borderRadius: radii.input, backgroundColor: colors.dangerBg, borderWidth: 1, borderColor: colors.danger },
-  pending: { flexDirection: 'row', alignItems: 'center', gap: spacing.ml, paddingVertical: spacing.lg, paddingHorizontal: spacing.xl, borderRadius: radii.input, backgroundColor: colors.accentLight },
-  pendingDot: { width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent },
-  stats: { flexDirection: 'row', gap: spacing.md },
-  stat: { flex: 1, padding: spacing.ml, borderRadius: radii.input, backgroundColor: colors.surface },
-  account: { flexDirection: 'row', alignItems: 'center', gap: spacing.ml, paddingVertical: spacing.ml, paddingHorizontal: spacing.lg, borderRadius: radii.md, backgroundColor: colors.background },
-  badge: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
-  badgeVc: { backgroundColor: colors.dangerBg },
-  badgeIp: { backgroundColor: colors.ipBg },
-  copy: { height: 34, borderRadius: 10, paddingHorizontal: spacing.lg },
-  payRow: { flexDirection: 'row', gap: spacing.md },
-  amount: {
-    flex: 1,
-    minWidth: 0,
-    height: 48,
+  stopped: {
+    paddingVertical: spacing.lg,
     paddingHorizontal: spacing.xl,
-    paddingVertical: 0,
-    borderRadius: radii.md,
+    borderRadius: radii.input,
+    backgroundColor: colors.dangerBg,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.background,
-    fontFamily: fonts.bold,
-    fontSize: 16,
-    color: colors.text,
+    borderColor: colors.danger,
   },
-  proof: { width: 130, height: 48, borderRadius: radii.md, borderWidth: 2, borderStyle: 'dashed', borderColor: colors.primary, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', backgroundColor: colors.surface },
-  proofDone: { backgroundColor: colors.backdrop, paddingHorizontal: spacing.sm, borderRadius: 6 },
-  inputError: { borderColor: colors.danger },
-  submit: { height: 52, borderRadius: radii.input },
-  txCard: { paddingVertical: spacing.sm },
-  txTitle: { marginTop: spacing.md, marginBottom: spacing.xxs },
-  tx: { flexDirection: 'row', alignItems: 'center', gap: spacing.ml, paddingVertical: spacing.ml },
-  txBorder: { borderBottomWidth: 1, borderBottomColor: colors.dividerLight },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    paddingVertical: spacing.ml,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.md,
+    backgroundColor: colors.surface,
+  },
 });

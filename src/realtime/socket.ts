@@ -26,6 +26,8 @@ export const DEST = {
   location: (orderId: number) => `/topic/orders/${orderId}/location`,
   /** that order's chat: MESSAGE / READ / TYPING (sent per user — only the order's customer and current courier) */
   chat: (orderId: number) => `/user/topic/orders/${orderId}/chat`,
+  /** "my chat screen is open": subscribed while the chat is in front (nothing is sent there) → no chat notifications */
+  chatOpen: (orderId: number) => `/user/topic/orders/${orderId}/chat-open`,
   /** app → server, no body: "I'm typing" (never stored) */
   typing: (orderId: number) => `/app/orders/${orderId}/typing`,
 } as const;

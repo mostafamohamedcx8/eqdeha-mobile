@@ -1,5 +1,6 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { getMessages, markRead, sendImage, sendText, type ChatMessageDto, type ChatSocketMessage } from '@/api/chat';
 import { ApiError, errorMessage } from '@/api/client';
@@ -126,6 +127,18 @@ export function useOrderChat(orderId: number | null, myId: number | null) {
   );
 
   // Seen on screen → the other side's messages are read (one call per new newest message).
+  // While this chat is on screen and the app is in front, tell the server (a subscription, nothing is sent there):
+  // new messages of this order then don't raise a notification. Leaving the screen / background → notifications again.
+  const [appActive, setAppActive] = useState(AppState.currentState === 'active');
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => setAppActive(st === 'active'));
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!focused || !appActive || orderId == null) return;
+    return socket.subscribe(DEST.chatOpen(orderId), () => {});
+  }, [focused, appActive, orderId]);
+
   const newestFromOther = [...messages].reverse().find((m) => m.senderId != null && m.senderId !== myId)?.id ?? 0;
   useEffect(() => {
     if (!focused || orderId == null || newestFromOther <= lastMarked.current) return;
