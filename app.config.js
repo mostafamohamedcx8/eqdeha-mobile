@@ -13,6 +13,20 @@ module.exports = ({ config }) => {
   const ios = (process.env.GOOGLE_MAPS_IOS_KEY || '').trim();
   return {
     ...config,
+    android: {
+      ...config.android,
+      // google-services.json is git-ignored → EAS cloud builds get it as the secret FILE variable GOOGLE_SERVICES_JSON
+      // (eas env:create --type file); locally the file next to app.json is used.
+      googleServicesFile: process.env.GOOGLE_SERVICES_JSON || config.android?.googleServicesFile,
+    },
+    ios: {
+      ...config.ios,
+      infoPlist: {
+        ...(config.ios?.infoPlist || {}),
+        // Only standard HTTPS → no export-compliance question in App Store Connect for every build.
+        ITSAppUsesNonExemptEncryption: false,
+      },
+    },
     plugins: [
       ...(config.plugins || []),
       [
