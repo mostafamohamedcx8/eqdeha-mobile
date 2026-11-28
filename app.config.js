@@ -30,6 +30,23 @@ module.exports = ({ config }) => {
     plugins: [
       ...(config.plugins || []),
       [
+        // Release APK/AAB crashed on start: R8 shrinking removed androidx.work's generated Room class
+        // (WorkDatabase_Impl, used by Firebase / expo-notifications) → "Failed to create an instance of
+        // class androidx.work.impl.WorkDatabase". Shrinking off; the keep rules guard a later re-enable.
+        'expo-build-properties',
+        {
+          android: {
+            enableMinifyInReleaseBuilds: false,
+            enableShrinkResourcesInReleaseBuilds: false,
+            extraProguardRules: [
+              '-keep class androidx.work.** { *; }',
+              '-keep class * extends androidx.room.RoomDatabase { <init>(); }',
+              '-keep class **_Impl { *; }',
+            ].join('\n'),
+          },
+        },
+      ],
+      [
         'react-native-maps',
         {
           ...(android ? { androidGoogleMapsApiKey: android } : {}),
