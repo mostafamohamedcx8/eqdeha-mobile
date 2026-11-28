@@ -1,7 +1,7 @@
 import type { PageResponse } from './catalog';
 import { api } from './client';
 
-/** How to reach support / file a complaint (GET /api/v1/support, public). `phone` = "01227466315", "" when not set. */
+/** How to reach support / file a complaint (GET /api/v1/support, public). `phone` = "01215154600", "" when not set. */
 export type SupportInfo = { phone: string };
 
 export async function getSupport(): Promise<SupportInfo> {

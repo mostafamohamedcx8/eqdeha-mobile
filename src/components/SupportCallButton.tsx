@@ -10,7 +10,7 @@ import { callPhone } from '@/utils/phone';
 /** Support number from the backend (`support_phone` config), loaded once per app run. */
 let cached: string | null = null;
 
-/** The support / complaints phone ("01227466315"), or null while unknown (loading, no internet, not set). */
+/** The support / complaints phone ("01215154600"), or null while unknown (loading, no internet, not set). */
 export function useSupportPhone(): string | null {
   const [phone, setPhone] = useState<string | null>(cached);
   useEffect(() => {
