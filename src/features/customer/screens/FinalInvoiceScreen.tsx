@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { errorMessage } from '@/api/client';
@@ -30,6 +30,8 @@ import { showErrorPopup } from '@/utils/alert';
 import { goBack } from '@/utils/nav';
 import { copyText } from '@/utils/phone';
 import { pickImage } from '@/utils/pickImage';
+
+import { InvoicePhotos } from '@/features/orders/InvoiceDetails';
 
 import { ReceivedCard } from '../components/ReceivedCard';
 
@@ -153,25 +155,28 @@ export default function FinalInvoiceScreen() {
       }
       contentStyle={styles.body}>
       <ReceivedCard order={order} onChange={setOrder} />
+      {/* one card per shop invoice, like the courier sees it: photo (tap → big), items, shop total */}
+      {invoices.map((inv, i) => {
+        const stop = order.stops.find((s) => s.id === inv.stopId);
+        return (
+          <Card key={inv.id} padding={spacing.xl} gap={spacing.md}>
+            <View style={styles.shopHead}>
+              <AppText size={fontSize.md} weight="extrabold" color={colors.primary}>
+                {inv.shopName ? `${ar(stop?.seq ?? i + 1)}. ${inv.shopName}` : invoiceName(inv, order.placesCount ?? 1)}
+              </AppText>
+              <StatusPill label="اتشترت" compact size={11} />
+            </View>
+            <InvoicePhotos inv={inv} showMissing={false} />
+            {inv.items.map((it, k) => (
+              <InvoiceItemRow key={`${k}-${it.name}`} name={shortName(it.name)} price={it.price} muted />
+            ))}
+            <DashedDivider style={styles.dashed} />
+            <KeyValueRow label={inv.shopName ? 'إجمالي المحل' : 'الإجمالي'} value={money(inv.total)} weight="bold" />
+          </Card>
+        );
+      })}
+
       <Card padding={spacing.xxl} gap={spacing.md}>
-        {invoices.map((inv, i) => {
-          const stop = order.stops.find((s) => s.id === inv.stopId);
-          return (
-            <Fragment key={inv.id}>
-              <View style={styles.shopHead}>
-                <AppText size={fontSize.md} weight="extrabold" color={colors.primary}>
-                  {inv.shopName ? `${ar(stop?.seq ?? i + 1)}. ${inv.shopName}` : invoiceName(inv, order.placesCount ?? 1)}
-                </AppText>
-                <StatusPill label="اتشترت" compact size={11} />
-              </View>
-              {inv.items.map((it, k) => (
-                <InvoiceItemRow key={`${k}-${it.name}`} name={shortName(it.name)} price={it.price} muted />
-              ))}
-              <KeyValueRow label={inv.shopName ? 'إجمالي المحل' : 'الإجمالي'} value={money(inv.total)} weight="bold" />
-              <DashedDivider style={styles.dashed} />
-            </Fragment>
-          );
-        })}
         {!final.complete ? (
           <AppText size={fontSize.sm} color={colors.textMuted}>
             {`لسه ${final.invoices.length ? 'في فواتير جاية' : 'مفيش فواتير'} — الإجمالي بيتحدّث أول ما المندوب يشتري.`}

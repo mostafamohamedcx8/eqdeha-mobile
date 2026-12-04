@@ -6,8 +6,8 @@ import { ApiError, errorMessage } from '@/api/client';
 import { WhatsappIcon } from '@/components/icons';
 import { AppText, Button, DirectionView, FieldError, LinkText, OtpInput, PhoneField } from '@/components/ui';
 import { colors, fontSize, radii, spacing } from '@/theme';
-import { ar } from '@/utils/format';
-import { formatEgPhone, normalizeEgPhone, otpError, phoneError } from '@/utils/validation';
+import { ar, phoneDisplay } from '@/utils/format';
+import { normalizeEgPhone, otpError, phoneError } from '@/utils/validation';
 
 /** Backend errors about the typed code (shown under the boxes). */
 const CODE_ERRORS = new Set(['OTP_INVALID', 'OTP_EXPIRED', 'OTP_TOO_MANY_ATTEMPTS', 'VALIDATION_FAILED']);
@@ -113,7 +113,7 @@ export function ChangePhoneSheet({ onClose, onChanged }: Props) {
                       بعتنا كود من ٦ أرقام على واتساب على رقم
                     </AppText>
                     <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
-                      {`+20 ${formatEgPhone(newPhone)}`}
+                      {phoneDisplay(newPhone)}
                     </AppText>
                     <LinkText
                       weight="bold"

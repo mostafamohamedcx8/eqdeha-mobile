@@ -1,4 +1,5 @@
-import { Pressable, StyleSheet, TextInput, View } from 'react-native';
+import { useState } from 'react';
+import { Modal, Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { CameraLensIcon, ImageIcon, SendIcon } from '@/components/icons';
 import type { ChatMessage } from '@/mocks/types';
@@ -84,7 +85,7 @@ export function ChatBubble({
   const meta = <BubbleMeta message={message} mine={mine} />;
   const bubble = message.image ? (
     <View style={[styles.bubble, styles.photoBubble, mine ? styles.mine : styles.theirs, failed && styles.failed]}>
-      <PhotoPlaceholder uri={message.image} caption={message.imageCaption} width={220} height={220} iconSize={36} fit="contain" />
+      <ChatPhoto uri={message.image} caption={message.imageCaption} zoomable={!(failed && onRetry)} />
       {message.text ? (
         <AppText size={15} lineHeight={1.6} color={fg} style={styles.photoText}>
           {message.text}
@@ -111,6 +112,28 @@ export function ChatBubble({
     );
   }
   return bubble;
+}
+
+/** A photo in a chat bubble: tap → the photo big (full width, whole photo), tap anywhere → closed. */
+function ChatPhoto({ uri, caption, zoomable }: { uri: string; caption?: string; zoomable: boolean }) {
+  const [open, setOpen] = useState(false);
+  const thumb = <PhotoPlaceholder uri={uri} caption={caption} width={220} height={220} iconSize={36} fit="contain" />;
+  if (!zoomable) return thumb;
+  return (
+    <>
+      <Pressable onPress={() => setOpen(true)} accessibilityRole="button" accessibilityLabel="كبّر الصورة">
+        {thumb}
+      </Pressable>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <Pressable style={styles.zoomBackdrop} onPress={() => setOpen(false)} accessibilityLabel="اقفل">
+          <PhotoPlaceholder uri={uri} caption={caption} height={560} iconSize={48} fit="contain" style={styles.zoomPhoto} />
+          <AppText size={13} color={colors.surface} center>
+            دوس في أي حتة عشان تقفل
+          </AppText>
+        </Pressable>
+      </Modal>
+    </>
+  );
 }
 
 const STATUS_MARK: Record<NonNullable<ChatMessage['status']>, string> = { sending: '…', failed: '!', sent: '✓', read: '✓✓' };
@@ -182,6 +205,8 @@ export function ChatComposer({ value, onChangeText, onSend, onImage, placeholder
 }
 
 const styles = StyleSheet.create({
+  zoomBackdrop: { flex: 1, backgroundColor: colors.backdrop, justifyContent: 'center', padding: spacing.lg, gap: spacing.lg },
+  zoomPhoto: { alignSelf: 'stretch', backgroundColor: 'transparent' },
   system: {
     alignSelf: 'center',
     paddingHorizontal: spacing.lg,

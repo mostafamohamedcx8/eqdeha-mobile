@@ -134,6 +134,32 @@ export async function changePhoneVerify(phone10: string, code: string): Promise<
   return data;
 }
 
+/** "تعديل بياناتي" (customer). Only the fields given are sent; the rest stay as they are on the server. */
+export type ProfileUpdateInput = {
+  fullName?: string;
+  /** '' = remove the email */
+  email?: string;
+  /** yyyy-MM-dd */
+  birthDate?: string;
+  gender?: 'male' | 'female';
+  /** local image URI of a NEW photo */
+  photoUri?: string;
+  removePhoto?: boolean;
+};
+
+export async function updateProfile(input: ProfileUpdateInput): Promise<UserProfile> {
+  const form = new FormData();
+  if (input.fullName !== undefined) form.append('fullName', input.fullName.trim());
+  if (input.email !== undefined) form.append('email', input.email.trim());
+  if (input.birthDate !== undefined) form.append('birthDate', input.birthDate);
+  if (input.gender !== undefined) form.append('gender', input.gender);
+  if (input.photoUri) await appendImage(form, 'photo', input.photoUri);
+  else if (input.removePhoto) form.append('removePhoto', 'true');
+
+  const { data } = await api.patch<UserProfile>('/api/v1/auth/me', form, multipart());
+  return data;
+}
+
 /**
  * "مسح الحساب" (soft delete): the account is switched off on the server, every session ends, nothing is removed.
  * 409 ACCOUNT_HAS_ACTIVE_ORDERS (an order still running) / ACCOUNT_HAS_DEBT (courier owes the app).

@@ -8,10 +8,10 @@ import { fileUrl } from '@/api/config';
 import { CategoryIcon, isCategoryIconKey } from '@/components/CategoryIcon';
 import { BellIcon, GlobeIcon, HomeIcon, StarFilledIcon } from '@/components/icons';
 import { AppText, Header, LinkText, ScreenContainer } from '@/components/ui';
-import { meResponse } from '@/mocks/customer';
 import { useCategories } from '@/store/categories';
 import { useNotifications } from '@/store/notifications';
 import { usePoints } from '@/store/points';
+import { useSession } from '@/store/session';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { safeColor } from '@/utils/color';
 import { ar } from '@/utils/format';
@@ -116,7 +116,8 @@ function ShopCategories() {
 
 /** 05-Home (tab: الرئيسية) */
 export default function HomeScreen() {
-  const me = meResponse.data;
+  // the signed-in customer's first name (GET /auth/me, stored at login)
+  const firstName = useSession((s) => s.user?.name?.trim().split(/\s+/)[0] ?? '');
   const points = usePoints((s) => s.summary?.balance ?? 0);
   const loadPoints = usePoints((s) => s.loadSummary);
   const loadNotifications = useNotifications((s) => s.load);
@@ -139,7 +140,7 @@ export default function HomeScreen() {
                 {greeting()}
               </AppText>
               <AppText size={fontSize.h2} weight="bold" color={colors.textOnPrimary}>
-                {`أهلاً يا ${me.firstName}`}
+                {firstName ? `أهلاً يا ${firstName}` : 'أهلاً بيك'}
               </AppText>
             </View>
             <View style={styles.actions}>

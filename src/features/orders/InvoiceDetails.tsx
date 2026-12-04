@@ -10,11 +10,11 @@ import { colors, fontSize, radii, spacing } from '@/theme';
 import { money } from '@/utils/format';
 
 /**
- * Body of one shop invoice — the same for the customer (14-Invoice) and the courier (courier-invoice-view):
- * the photo of the items at the shop, the paper receipt photo (opens full screen), the items and the total.
- * `replaced` = the chat line pointed at an older upload: this is the version that replaced it.
+ * The photos of one shop invoice: the photo of the items at the shop (with the "اتصورت في المحل" stamp) and the paper
+ * receipt link — both open full screen. Not wrapped in a card, so it fits any card (invoice screens, final invoice).
+ * `showMissing` = say so when the courier sent no photo (it's optional).
  */
-export function InvoiceDetails({ inv, replaced }: { inv: Invoice; replaced?: boolean }) {
+export function InvoicePhotos({ inv, showMissing = true }: { inv: Invoice; showMissing?: boolean }) {
   const [paperOpen, setPaperOpen] = useState(false);
   const [photoOpen, setPhotoOpen] = useState(false);
   const zoomed = paperOpen ? inv.receiptPhotoUrl : photoOpen ? inv.photoUrl : null;
@@ -22,63 +22,40 @@ export function InvoiceDetails({ inv, replaced }: { inv: Invoice; replaced?: boo
     setPaperOpen(false);
     setPhotoOpen(false);
   };
+  if (!inv.photoUrl && !inv.receiptPhotoUrl && !showMissing) return null;
 
   return (
     <>
-      {replaced ? (
-        <Notice icon={<InfoIcon size={20} color={colors.accentIcon} />}>
-          <AppText size={fontSize.body2} weight="bold" color={colors.warningText}>
-            الفاتورة دي اتعدّلت، ودي النسخة الجديدة
-          </AppText>
-        </Notice>
-      ) : null}
-
-      <Card padding={spacing.ml} gap={spacing.md}>
-        {inv.photoUrl ? (
-          <Pressable onPress={() => setPhotoOpen(true)} accessibilityRole="button" accessibilityLabel="كبّر صورة الحاجة">
-            <PhotoPlaceholder height={170} fit="contain" uri={fileUrl(inv.photoUrl) ?? undefined} caption="صورة الحاجة قدام المحل">
-              <View style={styles.stamp}>
-                <CheckIcon size={12} color={colors.success} strokeWidth={3} />
-                <AppText size={11} color={colors.surface}>
-                  {inv.photoTakenAt ? `اتصورت في المحل · ${timeText(inv.photoTakenAt)}` : 'اتصورت في المحل'}
-                </AppText>
-              </View>
-            </PhotoPlaceholder>
-          </Pressable>
-        ) : (
-          // the photo is optional
-          <AppText size={fontSize.body2} color={colors.textMuted} center>
-            الفاتورة دي اتبعتت من غير صورة
-          </AppText>
-        )}
-        {inv.receiptPhotoUrl ? (
-          <View style={styles.paper}>
-            <View style={styles.paperIcon}>
-              <ReceiptIcon color={colors.textMuted} strokeWidth={1.8} />
+      {inv.photoUrl ? (
+        <Pressable onPress={() => setPhotoOpen(true)} accessibilityRole="button" accessibilityLabel="كبّر صورة الحاجة">
+          <PhotoPlaceholder height={170} fit="contain" uri={fileUrl(inv.photoUrl) ?? undefined} caption="صورة الحاجة قدام المحل">
+            <View style={styles.stamp}>
+              <CheckIcon size={12} color={colors.success} strokeWidth={3} />
+              <AppText size={11} color={colors.surface}>
+                {inv.photoTakenAt ? `اتصورت في المحل · ${timeText(inv.photoTakenAt)}` : 'اتصورت في المحل'}
+              </AppText>
             </View>
-            <AppText size={fontSize.body2} color={colors.textMuted} style={styles.flex}>
-              صورة الفاتورة الورقية
-            </AppText>
-            <LinkText weight="bold" size={fontSize.body2} onPress={() => setPaperOpen(true)}>
-              افتحها
-            </LinkText>
+          </PhotoPlaceholder>
+        </Pressable>
+      ) : showMissing ? (
+        // the photo is optional
+        <AppText size={fontSize.body2} color={colors.textMuted} center>
+          الفاتورة دي اتبعتت من غير صورة
+        </AppText>
+      ) : null}
+      {inv.receiptPhotoUrl ? (
+        <View style={styles.paper}>
+          <View style={styles.paperIcon}>
+            <ReceiptIcon color={colors.textMuted} strokeWidth={1.8} />
           </View>
-        ) : null}
-      </Card>
-
-      <Card padding={spacing.xl} gap={spacing.ml}>
-        <SectionTitle>اللي اتشترى</SectionTitle>
-        {!inv.items.length ? (
-          <AppText size={fontSize.body2} color={colors.textMuted}>
-            مفيش أصناف في الفاتورة دي
+          <AppText size={fontSize.body2} color={colors.textMuted} style={styles.flex}>
+            صورة الفاتورة الورقية
           </AppText>
-        ) : null}
-        {inv.items.map((it, i) => (
-          <InvoiceItemRow key={`${i}-${it.name}`} name={it.name} price={it.price} tag={it.isSubstitute ? 'بديل' : undefined} />
-        ))}
-        <Divider />
-        <KeyValueRow label={inv.shopName ? 'إجمالي المحل' : 'الإجمالي'} value={money(inv.total)} size={fontSize.xl} weight="extrabold" />
-      </Card>
+          <LinkText weight="bold" size={fontSize.body2} onPress={() => setPaperOpen(true)}>
+            افتحها
+          </LinkText>
+        </View>
+      ) : null}
 
       <Modal visible={zoomed != null} transparent animationType="fade" onRequestClose={close}>
         <Pressable style={styles.backdrop} onPress={close} accessibilityLabel="اقفل">
@@ -94,6 +71,43 @@ export function InvoiceDetails({ inv, replaced }: { inv: Invoice; replaced?: boo
           </AppText>
         </Pressable>
       </Modal>
+    </>
+  );
+}
+
+/**
+ * Body of one shop invoice — the same for the customer (14-Invoice) and the courier (courier-invoice-view):
+ * the photos (`InvoicePhotos`), the items and the total.
+ * `replaced` = the chat line pointed at an older upload: this is the version that replaced it.
+ */
+export function InvoiceDetails({ inv, replaced }: { inv: Invoice; replaced?: boolean }) {
+  return (
+    <>
+      {replaced ? (
+        <Notice icon={<InfoIcon size={20} color={colors.accentIcon} />}>
+          <AppText size={fontSize.body2} weight="bold" color={colors.warningText}>
+            الفاتورة دي اتعدّلت، ودي النسخة الجديدة
+          </AppText>
+        </Notice>
+      ) : null}
+
+      <Card padding={spacing.ml} gap={spacing.md}>
+        <InvoicePhotos inv={inv} />
+      </Card>
+
+      <Card padding={spacing.xl} gap={spacing.ml}>
+        <SectionTitle>اللي اتشترى</SectionTitle>
+        {!inv.items.length ? (
+          <AppText size={fontSize.body2} color={colors.textMuted}>
+            مفيش أصناف في الفاتورة دي
+          </AppText>
+        ) : null}
+        {inv.items.map((it, i) => (
+          <InvoiceItemRow key={`${i}-${it.name}`} name={it.name} price={it.price} tag={it.isSubstitute ? 'بديل' : undefined} />
+        ))}
+        <Divider />
+        <KeyValueRow label={inv.shopName ? 'إجمالي المحل' : 'الإجمالي'} value={money(inv.total)} size={fontSize.xl} weight="extrabold" />
+      </Card>
     </>
   );
 }

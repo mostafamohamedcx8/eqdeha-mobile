@@ -51,7 +51,9 @@ export function OrderCard({ order, onAction }: Props) {
               style={styles.btn}
             />
           ) : null}
-          <Button title={order.primary.label} weight="extrabold" textSize={13} onPress={() => onAction(order.primary)} style={[styles.btn, styles.primary]} />
+          {order.primary ? (
+            <Button title={order.primary.label} weight="extrabold" textSize={13} onPress={() => onAction(order.primary!)} style={[styles.btn, styles.primary]} />
+          ) : null}
         </View>
       </View>
     </Card>

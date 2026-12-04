@@ -1,7 +1,8 @@
 import type { AssignedCourier, CourierPublic, CustomerOrder, OrderStatus, RatingTag, WalletType } from '@/api/orders';
+import type { CourierOrder } from '@/api/courier';
 import { fileUrl } from '@/api/config';
 import { colors } from '@/theme';
-import { ar } from '@/utils/format';
+import { ar, money } from '@/utils/format';
 import { formatLocalPhone } from '@/utils/phone';
 
 /* What the order screens show, computed from the backend's CustomerOrder. */
@@ -172,7 +173,7 @@ export function trackingSubtitle(o: CustomerOrder): string {
 
 export type HistoryTab = 'now' | 'past' | 'cancel';
 export type HistoryTone = 'primary' | 'warning' | 'success' | 'danger';
-export type HistoryAction = { label: string; kind: 'tracking' | 'offers' | 'chat' | 'final' | 'rate' | 'reorder' };
+export type HistoryAction = { label: string; kind: 'tracking' | 'offers' | 'chat' | 'final' | 'rate' | 'reorder' | 'invoice' | 'open' };
 
 export type HistoryItem = {
   id: number;
@@ -187,7 +188,8 @@ export type HistoryItem = {
   totalLabel: string;
   total: number;
   shopIds: number[];
-  primary: HistoryAction;
+  /** none = no button (e.g. a courier's cancelled order) */
+  primary?: HistoryAction;
   secondary?: HistoryAction;
 };
 
@@ -269,6 +271,74 @@ export function historyItem(o: CustomerOrder, rateable: boolean): HistoryItem {
     total: o.deliveryFee ?? 0,
     primary: tracking,
     secondary: { label: 'شات', kind: 'chat' },
+  };
+}
+
+/* ---------------------------------------------------------------- courier order history */
+
+const COURIER_CANCELLED_BY: Record<string, string> = {
+  customer: 'العميل لغاه',
+  courier: 'إنت رجّعته',
+  admin: 'الإدارة لغته',
+  system: 'اتلغى أوتوماتيك',
+};
+
+/**
+ * How the courier's "سجل الأوردرات" shows one of his orders (GET /courier/orders/my). Done orders show what he
+ * earned (fee − commission); active ones open the order screen; done ones its invoices.
+ */
+export function courierHistoryItem(o: CourierOrder): HistoryItem {
+  const shops = o.type === 'shops';
+  const title = shops ? `من المحلات · ${shopsWord(o.stops.length)}` : o.type === 'anywhere' ? 'من أي مكان' : 'أي حاجة';
+  const what = shops ? o.stops.map((s) => s.shopName).join('، ') : o.description ?? '';
+  const customer = o.customer?.name ? `العميل ${o.customer.name.split(' ')[0]}` : '';
+  const base = {
+    id: o.id,
+    type: o.type,
+    number: orderLabel(o.orderNumber, o.id),
+    date: whenText(o.acceptedAt ?? o.createdAt),
+    title,
+    shopIds: o.stops.map((s) => s.shopId),
+  };
+
+  if (isEnded(o.status)) {
+    const reason = o.cancelReason ? ` · السبب: ${o.cancelReason}` : '';
+    return {
+      ...base,
+      tab: 'cancel',
+      detail: [what, customer, `${COURIER_CANCELLED_BY[o.cancelledBy ?? 'system']}${reason}`].filter(Boolean).join(' · '),
+      tone: 'danger',
+      statusLabel: o.status === 'expired' ? 'انتهى' : 'ملغي',
+      totalLabel: 'التوصيل',
+      total: o.deliveryFee ?? 0,
+    };
+  }
+
+  if (isDone(o.status)) {
+    const fee = o.deliveryFee ?? 0;
+    const commission = o.commissionAmount ?? 0;
+    return {
+      ...base,
+      tab: 'past',
+      date: whenText(o.deliveredAt ?? o.acceptedAt ?? o.createdAt),
+      detail: [what, customer, `التوصيل ${money(fee)} − العمولة ${money(commission)}`].filter(Boolean).join(' · '),
+      tone: 'success',
+      statusLabel: 'اتسلّم',
+      totalLabel: 'صافي ليك',
+      total: Math.max(0, fee - commission),
+      primary: { label: 'الفواتير', kind: 'invoice' },
+    };
+  }
+
+  return {
+    ...base,
+    tab: 'now',
+    detail: [what, customer].filter(Boolean).join(' · '),
+    tone: 'primary',
+    statusLabel: o.status === 'picked_up' || o.status === 'to_customer' ? 'رايح للعميل' : 'شغال عليه',
+    totalLabel: 'التوصيل',
+    total: o.deliveryFee ?? 0,
+    primary: { label: 'افتح الأوردر', kind: 'open' },
   };
 }
 

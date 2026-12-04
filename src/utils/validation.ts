@@ -106,9 +106,8 @@ export type PasswordRule = { key: string; label: string; test: (p: string) => bo
 
 export const passwordRules: PasswordRule[] = [
   { key: 'length', label: '٨ حروف أو أرقام على الأقل', test: (p) => p.length >= 8 },
-  { key: 'letter', label: 'فيه حروف', test: (p) => /\p{L}/u.test(p) },
-  { key: 'number', label: 'فيه أرقام', test: (p) => /[0-9٠-٩]/.test(p) },
-  { key: 'special', label: 'فيه رمز زي @ # ! $', test: (p) => /[^\p{L}\p{N}\s]/u.test(p) },
+  { key: 'letter', label: 'فيه حرف واحد على الأقل', test: (p) => /\p{L}/u.test(p) },
+  { key: 'number', label: 'فيه رقم واحد على الأقل', test: (p) => /[0-9٠-٩]/.test(p) },
 ];
 
 export function isStrongPassword(p: string): boolean {

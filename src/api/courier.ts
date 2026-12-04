@@ -16,6 +16,12 @@ export type CourierMe = {
   name: string;
   phone: string;
   photoUrl: string | null;
+  email?: string | null;
+  /** "YYYY-MM-DD" */
+  birthDate?: string | null;
+  address?: string | null;
+  plateNumber?: string | null;
+  createdAt?: string | null;
   points: number;
   vehicleType: string | null;
   vehicleColor: string | null;

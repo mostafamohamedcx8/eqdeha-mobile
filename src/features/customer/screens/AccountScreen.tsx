@@ -1,20 +1,18 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { BackIcon, BellIcon, CameraIcon, ChatIcon, DocIcon, OrdersIcon, PinIcon } from '@/components/icons';
-import { AppText, Avatar, Button, Card, DateField, Header, KeyValueRow, LinkText, ScreenContainer, TextField } from '@/components/ui';
-import { localPhone } from '@/api/auth';
-import { addressesResponse, meResponse } from '@/mocks/customer';
-import { useCustomer } from '@/store/customer';
+import { BackIcon, BellIcon, ChatIcon, DocIcon, OrdersIcon, PinIcon } from '@/components/icons';
+import { AppText, Avatar, Button, Card, Header, KeyValueRow, LinkText, ScreenContainer } from '@/components/ui';
+import { getMe, localPhone } from '@/api/auth';
+import { fileUrl } from '@/api/config';
+import { getMyOrders } from '@/api/orders';
 import { usePoints } from '@/store/points';
 import { useSession } from '@/store/session';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { confirmAction, showInfo } from '@/utils/alert';
-import { ar } from '@/utils/format';
+import { ar, phoneDisplay } from '@/utils/format';
 import { resetTo } from '@/utils/nav';
-import { pickImage } from '@/utils/pickImage';
-import { dobError, formatEgPhone, fullNameError, isValidEmail, isValidWallet, onlyDigits } from '@/utils/validation';
 
 import { confirmDeleteAccount } from '@/features/auth/deleteAccount';
 
@@ -48,52 +46,60 @@ function MenuRow({
   );
 }
 
-/** 18-Account (tab: حسابي): profile, edit details, menu, sign out. */
+const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+/** "2026-11-20T…" → "نوفمبر" (+ the year when it isn't this year). */
+function memberSince(iso?: string): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const month = MONTHS[d.getMonth()];
+  return d.getFullYear() === new Date().getFullYear() ? month : `${month} ${ar(d.getFullYear())}`;
+}
+
+/** "2007-06-01" → "١ / ٦ / ٢٠٠٧" */
+function birthDateText(date?: string): string {
+  const m = date?.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return '—';
+  return `${ar(Number(m[3]))} / ${ar(Number(m[2]))} / ${ar(m[1])}`;
+}
+
+/** 18-Account (tab: حسابي): the signed-in customer's real profile (GET /api/v1/auth/me), menu, sign out. */
 export default function AccountScreen() {
-  const me = meResponse.data;
-  const { details, saveDetails } = useCustomer();
-  const points = usePoints((s) => s.summary?.balance ?? 0);
-  const signOut = useSession((s) => s.signOut);
+  const user = useSession((s) => s.user);
   const setUser = useSession((s) => s.setUser);
-  // the real number of the signed-in account (changed only through the WhatsApp code popup)
-  const phone10 = useSession((s) => (s.user?.phone ? localPhone(s.user.phone) : me.phone));
+  const signOut = useSession((s) => s.signOut);
+  const points = usePoints((s) => s.summary?.balance ?? 0);
+  const [ordersCount, setOrdersCount] = useState<number | null>(null);
   const [changingPhone, setChangingPhone] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [form, setForm] = useState(details);
-  const [submitted, setSubmitted] = useState(false);
 
-  const errors = {
-    name: fullNameError(form.fullName),
-    email: form.email.trim() && !isValidEmail(form.email) ? 'الإيميل مش صحيح' : null,
-    dob: dobError(form.dob),
-    phone: form.secondPhone && !isValidWallet(form.secondPhone) ? 'الرقم لازم يكون ١١ رقم ويبدأ بـ 01' : null,
-  };
-  const show = (e: string | null) => (submitted ? e : null);
+  // fresh profile + orders count every time the tab opens (the stored copy may be from an older login)
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      getMe()
+        .then((fresh) => {
+          if (alive) void setUser(fresh);
+        })
+        .catch(() => undefined); // offline: keep showing the stored profile
+      getMyOrders({ page: 0, size: 1 })
+        .then((p) => {
+          if (alive) setOrdersCount(p.totalItems);
+        })
+        .catch(() => undefined);
+      return () => {
+        alive = false;
+      };
+    }, [setUser]),
+  );
 
-  const toggleEdit = () => {
-    setForm(details);
-    setSubmitted(false);
-    setEditing((e) => !e);
-  };
-
-  const save = () => {
-    setSubmitted(true);
-    if (Object.values(errors).some(Boolean)) return;
-    saveDetails(form);
-    setEditing(false);
-  };
-
-  const changePhoto = async () => {
-    const uri = await pickImage({ source: 'both', aspect: [1, 1] });
-    if (uri) saveDetails({ photoUri: uri });
-  };
+  const name = user?.name?.trim() || '—';
+  const phone10 = user?.phone ? localPhone(user.phone) : '';
 
   const logout = () =>
     confirmAction('تسجيل الخروج', 'متأكد إنك عايز تخرج من حسابك؟', 'خروج', () => {
       signOut().finally(() => resetTo('/phone'));
     });
-
-  const dobText = `${ar(details.dob.day)} / ${ar(details.dob.month)} / ${ar(details.dob.year)}`;
 
   return (
     <ScreenContainer statusBar="light">
@@ -108,37 +114,34 @@ export default function AccountScreen() {
           </AppText>
           <View style={styles.backSpacer} />
         </View>
-        <Pressable onPress={changePhoto} accessibilityRole="button" accessibilityLabel="غيّر صورتك" style={styles.avatarWrap}>
-          <Avatar
-            initial={details.fullName.charAt(0)}
-            uri={details.photoUri}
-            size={88}
-            fontSize={34}
-            bg={colors.accentSoft}
-            fg={colors.primary}
-            style={styles.avatar}
-          />
-          <View style={styles.camera}>
-            <CameraIcon size={15} color={colors.accentText} />
-          </View>
-        </Pressable>
+        <Avatar
+          initial={name.charAt(0)}
+          uri={fileUrl(user?.photoUrl)}
+          size={88}
+          fontSize={34}
+          bg={colors.accentSoft}
+          fg={colors.primary}
+          style={styles.avatar}
+        />
         <View style={styles.center}>
           <AppText size={fontSize.h3} weight="extrabold" color={colors.textOnPrimary}>
-            {details.fullName}
+            {name}
           </AppText>
-          <AppText size={fontSize.body} color={colors.textOnPrimaryMuted} style={styles.ltr}>
-            {`+20 ${formatEgPhone(phone10)}`}
-          </AppText>
+          {phone10 ? (
+            <AppText size={fontSize.body} color={colors.textOnPrimaryMuted} style={styles.ltr}>
+              {phoneDisplay(phone10)}
+            </AppText>
+          ) : null}
         </View>
         <View style={styles.stats}>
-          <View style={styles.stat}>
+          <Pressable onPress={() => router.navigate('/orders')} accessibilityRole="button" style={styles.stat}>
             <AppText size={fontSize.h4} weight="extrabold" color={colors.textOnPrimary} center>
-              {ar(me.ordersCount)}
+              {ordersCount === null ? '—' : ar(ordersCount)}
             </AppText>
             <AppText size={fontSize.xs} color={colors.textOnPrimaryMuted} center>
               أوردر
             </AppText>
-          </View>
+          </Pressable>
           <Pressable onPress={() => router.push('/points')} accessibilityRole="button" style={styles.stat}>
             <AppText size={fontSize.h4} weight="extrabold" color={colors.accent} center>
               {ar(points)}
@@ -149,7 +152,7 @@ export default function AccountScreen() {
           </Pressable>
           <View style={styles.stat}>
             <AppText size={fontSize.h4} weight="extrabold" color={colors.textOnPrimary} center>
-              {me.memberSince}
+              {memberSince(user?.createdAt)}
             </AppText>
             <AppText size={fontSize.xs} color={colors.textOnPrimaryMuted} center>
               معانا من
@@ -164,104 +167,54 @@ export default function AccountScreen() {
               بياناتي
             </AppText>
             <Button
-              variant={editing ? 'outline' : 'primary'}
-              title={editing ? 'إلغاء' : 'تعديل'}
+              variant="outline"
+              title="تعديل"
               textSize={13}
-              textColor={editing ? colors.primary : colors.textOnPrimary}
-              onPress={toggleEdit}
-              style={[styles.editBtn, !editing && styles.editBtnOn]}
+              textColor={colors.primary}
+              onPress={() => router.push('/edit-profile')}
+              style={styles.editBtn}
             />
           </View>
 
-          {editing ? (
-            <View style={styles.form}>
-              <TextField
-                size="xs"
-                label="الاسم بالكامل"
-                value={form.fullName}
-                onChangeText={(t) => setForm({ ...form, fullName: t })}
-                error={show(errors.name)}
-              />
-              <TextField
-                size="xs"
-                label="الإيميل"
-                value={form.email}
-                onChangeText={(t) => setForm({ ...form, email: t })}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                ltr
-                error={show(errors.email)}
-              />
-              <DateField label="تاريخ الميلاد" value={form.dob} onChange={(dob) => setForm({ ...form, dob })} error={show(errors.dob)} />
-              <TextField
-                size="xs"
-                label="رقم تاني (اختياري)"
-                placeholder="01X XXXX XXXX"
-                value={form.secondPhone}
-                onChangeText={(t) => setForm({ ...form, secondPhone: onlyDigits(t).slice(0, 11) })}
-                keyboardType="phone-pad"
-                ltr
-                error={show(errors.phone)}
-              />
-              <View style={styles.phoneRow}>
-                <View style={styles.flex}>
-                  <AppText size={fontSize.body2} weight="semibold">
-                    رقم الموبايل
-                  </AppText>
-                  <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
-                    {`+20 ${formatEgPhone(phone10)}`}
-                  </AppText>
-                </View>
-                <LinkText weight="bold" size={fontSize.body2} onPress={() => setChangingPhone(true)}>
-                  غيّره بكود واتساب
-                </LinkText>
+          <View style={styles.form}>
+            <KeyValueRow label="الاسم" value={name} color={colors.textMuted} valueColor={colors.text} valueWeight="bold" />
+            <KeyValueRow
+              label="الإيميل"
+              color={colors.textMuted}
+              value={
+                <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
+                  {user?.email || '—'}
+                </AppText>
+              }
+            />
+            <KeyValueRow label="تاريخ الميلاد" value={birthDateText(user?.birthDate)} color={colors.textMuted} valueColor={colors.text} valueWeight="bold" />
+            <KeyValueRow
+              label="النوع"
+              value={user?.gender === 'male' ? 'ذكر' : user?.gender === 'female' ? 'أنثى' : '—'}
+              color={colors.textMuted}
+              valueColor={colors.text}
+              valueWeight="bold"
+            />
+            <View style={styles.phoneRow}>
+              <View style={styles.flex}>
+                <AppText size={fontSize.body2} weight="semibold">
+                  رقم الموبايل
+                </AppText>
+                <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
+                  {phoneDisplay(phone10)}
+                </AppText>
               </View>
-              <Button title="احفظ التعديلات" weight="extrabold" textSize={16} onPress={save} style={styles.save} />
+              <LinkText weight="bold" size={fontSize.body2} onPress={() => setChangingPhone(true)}>
+                غيّره بكود واتساب
+              </LinkText>
             </View>
-          ) : (
-            <View style={styles.form}>
-              <KeyValueRow label="الاسم" value={details.fullName} color={colors.textMuted} valueColor={colors.text} valueWeight="bold" />
-              <KeyValueRow
-                label="الإيميل"
-                color={colors.textMuted}
-                value={
-                  <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
-                    {details.email || '—'}
-                  </AppText>
-                }
-              />
-              <KeyValueRow label="تاريخ الميلاد" value={dobText} color={colors.textMuted} valueColor={colors.text} valueWeight="bold" />
-              <KeyValueRow
-                label="النوع"
-                value={details.gender === 'male' ? 'ذكر' : 'أنثى'}
-                color={colors.textMuted}
-                valueColor={colors.text}
-                valueWeight="bold"
-              />
-              <KeyValueRow
-                label="رقم تاني"
-                color={colors.textMuted}
-                value={
-                  details.secondPhone ? (
-                    <AppText size={fontSize.body} weight="bold" style={styles.ltr}>
-                      {details.secondPhone}
-                    </AppText>
-                  ) : (
-                    <AppText size={fontSize.body} weight="semibold" color={colors.placeholder}>
-                      مش متضاف
-                    </AppText>
-                  )
-                }
-              />
-            </View>
-          )}
+          </View>
         </Card>
 
         <Card padding={spacing.xl} gap={0} style={styles.menu}>
           <MenuRow
             icon={<PinIcon color={colors.primary} />}
             label="عناويني المحفوظة"
-            value={ar(addressesResponse.data.length)}
             onPress={() => router.push({ pathname: '/map-pick', params: { mode: 'end' } })}
           />
           <MenuRow icon={<OrdersIcon color={colors.primary} />} label="طلباتي" onPress={() => router.navigate('/orders')} />
@@ -284,9 +237,9 @@ export default function AccountScreen() {
       {changingPhone ? (
         <ChangePhoneSheet
           onClose={() => setChangingPhone(false)}
-          onChanged={(user) => {
+          onChanged={(u) => {
             setChangingPhone(false);
-            void setUser(user);
+            void setUser(u);
             showInfo('الرقم اتغيّر', 'من دلوقتي ادخل برقمك الجديد');
           }}
         />
@@ -302,28 +255,12 @@ const styles = StyleSheet.create({
   topRow: { alignSelf: 'stretch', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   back: { width: 44, height: 44, borderRadius: radii.md, backgroundColor: colors.primaryLight, alignItems: 'center', justifyContent: 'center' },
   backSpacer: { width: 44 },
-  avatarWrap: { width: 88, height: 88 },
   avatar: { borderWidth: 3, borderColor: colors.surface },
-  // bottom-left = end side in RTL
-  camera: {
-    position: 'absolute',
-    bottom: -2,
-    end: -2,
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: colors.accent,
-    borderWidth: 2,
-    borderColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   stats: { alignSelf: 'stretch', flexDirection: 'row', gap: spacing.md },
   stat: { flex: 1, padding: spacing.md, borderRadius: radii.md, backgroundColor: colors.primaryLight },
   body: { padding: spacing.xxl, gap: spacing.lg },
   cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   editBtn: { height: 36, borderRadius: 10, paddingHorizontal: spacing.xl, borderWidth: 1, borderColor: colors.primary },
-  editBtnOn: { backgroundColor: colors.primary },
   form: { gap: spacing.ml },
   phoneRow: {
     flexDirection: 'row',
@@ -334,7 +271,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.md,
     backgroundColor: colors.background,
   },
-  save: { height: 50, borderRadius: radii.input },
   menu: { paddingVertical: spacing.sm },
   menuRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.lg, paddingVertical: spacing.lg },
   menuBorder: { borderBottomWidth: 1, borderBottomColor: colors.dividerLight },
