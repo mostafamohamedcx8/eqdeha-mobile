@@ -13,13 +13,13 @@ import { colors, fontSize, spacing } from '@/theme';
 
 /**
  * Where to go from the splash: a saved session → refresh the profile (GET /me) and go home;
- * otherwise → the login page (it links to create-account).
+ * otherwise (not logged in) → the role page = create account (it links to login).
  */
 async function startDestination(): Promise<() => void> {
   const session = useSession.getState();
   if (!session.hydrated) await session.hydrate();
   const { token, user, setUser, signOut } = useSession.getState();
-  if (!token || !user) return () => router.replace('/login');
+  if (!token || !user) return () => router.replace('/role');
   try {
     const fresh = await getMe();
     await setUser(fresh);
@@ -28,7 +28,7 @@ async function startDestination(): Promise<() => void> {
     if (e instanceof ApiError && e.status === 401) {
       // token expired / revoked (password reset, approval changed…) → log in again
       await signOut();
-      return () => router.replace('/login');
+      return () => router.replace('/role');
     }
     // 403 = needs_fix courier (limited token can't call /me); no internet → use the saved profile
     return () => goAfterLogin(user);
@@ -47,7 +47,7 @@ export default function SplashScreen() {
     const min = setTimeout(() => setMinTimeDone(true), 2000);
     let active = true;
     startDestination()
-      .catch(() => () => router.replace('/login'))
+      .catch(() => () => router.replace('/role'))
       .then((go) => active && setNext(() => go));
     return () => {
       active = false;

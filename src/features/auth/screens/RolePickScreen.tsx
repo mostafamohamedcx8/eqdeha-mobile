@@ -10,8 +10,9 @@ import type { Role } from '@/utils/nav';
 import { RoleCard } from '../components/RoleCard';
 
 /**
- * 00b-RolePick = the CREATE-ACCOUNT page (from "اعمل حساب" on the login page): customer or courier is chosen here
- * only — login is one page for both.
+ * 00b-RolePick = the CREATE-ACCOUNT page, and the first page after the splash when nobody is logged in (also
+ * "اعمل حساب" on the login page). "عندي حساب" goes back to the login page when it opened this one, else opens it.
+ * Customer or courier is chosen here only — login is one page for both.
  */
 export default function RolePickScreen() {
   const [role, setRole] = useState<Role>('customer');
@@ -62,7 +63,7 @@ export default function RolePickScreen() {
         <Button
           variant="outline"
           title="عندي حساب، تسجيل الدخول"
-          onPress={() => router.dismissTo('/login')}
+          onPress={() => (router.canGoBack() ? router.back() : router.push('/login'))}
         />
       </View>
     </ScreenContainer>
