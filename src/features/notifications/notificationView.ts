@@ -16,6 +16,7 @@ const KIND: Record<string, NotificationKind> = {
   offer_received: 'offer',
   offer_accepted: 'order',
   offer_rejected: 'cancel',
+  order_new: 'order',
   order_accepted: 'order',
   order_to_shop: 'order',
   order_buying: 'order',
@@ -59,7 +60,7 @@ export function notificationTarget(n: AppNotificationDto, role: 'customer' | 'co
       ['offer_accepted', 'problem_reported_by_customer', 'payment_reported', 'payment_reported_no_proof', 'cash_chosen', 'chat_message'].includes(n.type)
     )
       return { pathname: '/courier-chat', params: { id } };
-    return '/courier-home';
+    return '/courier-home'; // order_new and the rest: the available orders
   }
   if (!id) return null;
   switch (n.type) {

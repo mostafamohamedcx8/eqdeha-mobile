@@ -87,7 +87,7 @@ export default function AnywhereOrderScreen() {
 
   const wishError = fieldErrors.wish ?? (submitted && !d.wish.trim() && !d.wishVoice ? 'اكتب أو سجّل عايز إيه الأول' : null);
   const buyError = fieldErrors.buy ?? (submitted && !pickup ? 'حدد مكان الشراء على الخريطة' : null);
-  const detailsError = fieldErrors.details ?? (submitted && !d.buyDetails.trim() ? 'اكتب العنوان بالتفصيل' : null);
+  const detailsError = fieldErrors.details ?? null; // optional: the map point is enough
   const dropoffError =
     fieldErrors.dropoff ??
     (delivery && !dropoffPoint ? 'حدد مكان التوصيل على الخريطة' : submitted && !delivery ? 'حدد مكان التوصيل على الخريطة' : null);
@@ -96,7 +96,7 @@ export default function AnywhereOrderScreen() {
   const send = async () => {
     setSubmitted(true);
     setFieldErrors({});
-    if ((!d.wish.trim() && !d.wishVoice) || !ready || !d.buyDetails.trim() || !delivery || sending) return;
+    if ((!d.wish.trim() && !d.wishVoice) || !ready || !delivery || sending) return;
     setSending(true);
     try {
       const voice = d.wishVoice ? await uploadVoiceNote(d.wishVoice.uri, d.wishVoice.durationSec) : null;
@@ -178,7 +178,7 @@ export default function AnywhereOrderScreen() {
           onChangeText={d.setBuyDetails}
           maxLength={255}
           accessibilityLabel="العنوان بالتفصيل"
-          placeholder="العنوان بالتفصيل: اسم المحل والشارع والعمارة وعلامة مميزة"
+          placeholder="العنوان بالتفصيل (اختياري): اسم المحل والشارع والعمارة"
           error={detailsError}
         />
       </Card>

@@ -319,7 +319,7 @@ export async function createAnythingOrder(body: {
 export async function createAnywhereOrder(body: {
   description: string;
   voiceNoteId?: number;
-  pickup: { lat: number; lng: number; details: string };
+  pickup: { lat: number; lng: number; details?: string };
   dropoff: DropoffBody;
   customerFee?: number;
   paymentMethod: PaymentMethod;
