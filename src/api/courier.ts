@@ -349,3 +349,45 @@ export async function submitCommissionPayment(amount: number, method: Commission
   const { data } = await api.post<CommissionPayment>('/api/v1/courier/commission-payments', form, multipart());
   return data;
 }
+
+// ------------------------------------------------------------------ earnings ("أرباحي")
+
+export type EarningsPeriod = 'today' | 'week' | 'month' | 'year';
+
+export interface EarningsBucket {
+  /** yyyy-MM-dd (a day: week / month) or yyyy-MM (a month: year) */
+  key: string;
+  ordersCount: number;
+  earnings: number;
+}
+
+export interface EarningOrder {
+  id: number;
+  orderNumber: string;
+  type: string;
+  deliveredAt: string;
+  deliveryFee: number;
+  commissionAmount: number;
+  earnings: number;
+}
+
+export interface EarningsResponse {
+  period: EarningsPeriod;
+  from: string;
+  to: string;
+  ordersCount: number;
+  totalFees: number;
+  totalCommission: number;
+  /** totalFees − totalCommission = what I keep */
+  earnings: number;
+  /** week / month: one per day, year: one per month (oldest first); today: none */
+  buckets: EarningsBucket[];
+  /** newest first, at most 100 */
+  orders: EarningOrder[];
+}
+
+/** GET /api/v1/courier/earnings?period= — delivery fee − commission of my delivered orders (Cairo calendar). */
+export async function getEarnings(period: EarningsPeriod): Promise<EarningsResponse> {
+  const { data } = await api.get<EarningsResponse>('/api/v1/courier/earnings', { params: { period } });
+  return data;
+}

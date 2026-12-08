@@ -219,8 +219,8 @@ export default function CourierHomeScreen() {
             </Pressable>
           </View>
 
-          <Pressable onPress={() => router.navigate('/courier-wallet')} accessibilityRole="button" style={styles.stats}>
-            <View style={styles.stat}>
+          <View style={styles.stats}>
+            <Pressable onPress={() => router.push('/courier-earnings')} accessibilityRole="button" accessibilityLabel="أرباحي" style={styles.stat}>
               <AppText size={fontSize.sm} color={colors.textOnPrimaryMuted}>
                 أرباحك النهارده
               </AppText>
@@ -230,8 +230,8 @@ export default function CourierHomeScreen() {
               <AppText size={fontSize.xs} color={colors.textOnPrimaryMuted}>
                 {`آخر ٧ أيام: ${money(week)}`}
               </AppText>
-            </View>
-            <View style={[styles.stat, styles.statGap]}>
+            </Pressable>
+            <Pressable onPress={() => router.navigate('/courier-wallet')} accessibilityRole="button" accessibilityLabel="المحفظة" style={[styles.stat, styles.statGap]}>
               <AppText size={fontSize.sm} color={colors.textOnPrimaryMuted}>
                 {debtView(debt).label}
               </AppText>
@@ -244,8 +244,8 @@ export default function CourierHomeScreen() {
               <AppText size={fontSize.xs} color={colors.textOnPrimaryMuted}>
                 {`الحساب بيقف عند −${ar(limit)}`}
               </AppText>
-            </View>
-          </Pressable>
+            </Pressable>
+          </View>
         </Header>
       }
       contentStyle={styles.body}>
