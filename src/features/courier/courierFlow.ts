@@ -66,6 +66,15 @@ export function nextStep(o: CourierOrder, invoices: Invoice[], chosenStopId?: nu
         const label = places > 1 ? `صوّر واعمل فاتورة ${placeName(p, places)} (${ar(p)} من ${ar(places)})` : 'صوّر واعمل الفاتورة';
         return { kind: 'invoice', label, stopId: null, placeNo: p };
       }
+      // dashboard shop: the shop already made the invoice — arrive, take the food, go
+      if (o.shop) {
+        const stop = o.stops[0];
+        if (o.status === 'to_shop' && stop) return { kind: 'call', label: `وصلت ${stop.shopName}`, run: () => arriveAtStop(o.id, stop.id) };
+        const label = o.shop.itemsPaidToShop
+          ? 'استلمت الأوردر (مدفوع للمحل) · في الطريق للعميل'
+          : 'دفعت للمحل واستلمت الأوردر · في الطريق للعميل';
+        return { kind: 'call', label, run: () => pickupAndGo(o.id) };
+      }
       const remaining = remainingStops(o, invoices);
       if (!remaining.length) return { kind: 'call', label: 'استلمت كل الحاجة · في الطريق للعميل', run: () => pickupAndGo(o.id) };
       const next = nextStop(o, invoices, chosenStopId);

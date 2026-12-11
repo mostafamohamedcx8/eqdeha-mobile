@@ -17,7 +17,7 @@ export const VEHICLE_LABEL: Record<string, string> = {
 export const WALLET_LABEL: Record<WalletType, string> = { vodafone_cash: 'فودافون كاش', instapay: 'إنستاباي' };
 
 /** Statuses while a courier works on the order (or it's still looking for one). */
-export const ACTIVE_STATUSES: OrderStatus[] = ['new', 'accepted', 'to_shop', 'buying', 'picked_up', 'to_customer'];
+export const ACTIVE_STATUSES: OrderStatus[] = ['shop_pending', 'preparing', 'new', 'accepted', 'to_shop', 'buying', 'picked_up', 'to_customer'];
 export const isActive = (s: OrderStatus) => ACTIVE_STATUSES.includes(s);
 export const isDone = (s: OrderStatus) => s === 'delivered' || s === 'closed';
 export const isEnded = (s: OrderStatus) => s === 'cancelled' || s === 'expired';
@@ -130,7 +130,10 @@ export function trackingSteps(o: CustomerOrder): { steps: { title: string; subti
     { title: 'في الطريق ليك', subtitle: o.pickedUpAt ? `استلم الحاجة ${timeText(o.pickedUpAt)}` : undefined },
     { title: 'تم التسليم', subtitle: o.deliveredAt ? timeText(o.deliveredAt) : 'وبعدها الدفع والتقييم' },
   ];
+  if (o.shop) return shopTrackingSteps(o);
   const current: Record<OrderStatus, number> = {
+    shop_pending: 0,
+    preparing: 0,
     new: 0,
     accepted: 1,
     to_shop: 1,
@@ -148,6 +151,10 @@ export function trackingSteps(o: CustomerOrder): { steps: { title: string; subti
 /** Header subtitle of 12-Tracking. */
 export function trackingSubtitle(o: CustomerOrder): string {
   switch (o.status) {
+    case 'shop_pending':
+      return 'مستني المحل يوافق على طلبك';
+    case 'preparing':
+      return o.shop?.readyAt ? 'المحل بيحضّر طلبك' : 'حوّل تمن الأكل للمحل عشان يبدأ يحضّر';
     case 'new':
       return 'بندوّر على مندوب قريب';
     case 'accepted':
@@ -205,6 +212,7 @@ const CANCELLED_BY: Record<string, string> = {
   courier: 'المندوب لغاه',
   admin: 'الدعم لغاه',
   system: 'اتلغى أوتوماتيك',
+  shop: 'المحل رفضه',
 };
 
 /** How the orders list shows one order. `rateable` = it's in the backend's `unrated=true` list. */
@@ -248,6 +256,19 @@ export function historyItem(o: CustomerOrder, rateable: boolean): HistoryItem {
   }
 
   // active
+  if (o.status === 'shop_pending' || o.status === 'preparing') {
+    const waitingMoney = o.status === 'preparing' && !o.shop?.readyAt;
+    return {
+      ...base,
+      tab: 'now',
+      detail: `${what} · ${trackingSubtitle(o)}`,
+      tone: 'warning',
+      statusLabel: o.status === 'shop_pending' ? 'مستني المحل' : waitingMoney ? 'حوّل للمحل' : 'بيتحضّر',
+      totalLabel: 'التوصيل',
+      total: o.minFee ?? 0,
+      primary: tracking,
+    };
+  }
   if (o.status === 'new') {
     const offers = !shops;
     return {
@@ -281,6 +302,7 @@ const COURIER_CANCELLED_BY: Record<string, string> = {
   courier: 'إنت رجّعته',
   admin: 'الإدارة لغته',
   system: 'اتلغى أوتوماتيك',
+  shop: 'المحل رفضه',
 };
 
 /**
@@ -375,3 +397,40 @@ export function walletNumberText(n: string): string {
   return LTR(/^0\d{10}$/.test(n) ? formatLocalPhone(n, false) : n);
 }
 
+
+/* ---------------------------------------------------------------- dashboard shop ("shop-first") orders */
+
+/** Minutes left until an instant, rounded up (0 when passed). */
+export const minutesLeft = (iso: string | null | undefined, now = Date.now()) =>
+  iso ? Math.max(0, Math.ceil((new Date(iso).getTime() - now) / 60_000)) : 0;
+
+/** Timeline of a dashboard shop order: the shop prepares first, the courier moves when the food is almost ready. */
+function shopTrackingSteps(o: CustomerOrder): { steps: { title: string; subtitle?: string }[]; current: number } {
+  const s = o.shop!;
+  const shopName = o.stops[0]?.shopName ?? 'المحل';
+  const steps = [
+    {
+      title: o.status === 'shop_pending' ? `مستني ${shopName} يوافق` : `${shopName} بيحضّر طلبك`,
+      subtitle: s.readyAt ? `جاهز حوالي ${timeText(s.readyAt)}` : s.shopAcceptedAt ? `وافق ${timeText(s.shopAcceptedAt)}` : undefined,
+    },
+    { title: 'مندوب قبل الأوردر', subtitle: o.acceptedAt ? timeText(o.acceptedAt) : 'بيظهر للمناديب قبل ما الأكل يجهز بشوية' },
+    { title: 'المندوب رايح يستلم من المحل' },
+    { title: 'في الطريق ليك', subtitle: o.pickedUpAt ? `استلم الأكل ${timeText(o.pickedUpAt)}` : undefined },
+    { title: 'تم التسليم', subtitle: o.deliveredAt ? timeText(o.deliveredAt) : undefined },
+  ];
+  const current: Record<OrderStatus, number> = {
+    shop_pending: 0,
+    preparing: 0,
+    new: 1,
+    accepted: 2,
+    to_shop: 2,
+    buying: 2,
+    picked_up: 3,
+    to_customer: 3,
+    delivered: 5,
+    closed: 5,
+    cancelled: 0,
+    expired: 0,
+  };
+  return { steps, current: current[o.status] };
+}

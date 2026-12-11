@@ -10,7 +10,7 @@ import { MAX_SHOPS } from '@/features/orders/limits';
 import { useCategories } from '@/store/categories';
 import { useOrderDraft } from '@/store/orderDraft';
 import { colors, fontSize, radii, spacing } from '@/theme';
-import { showErrorPopup } from '@/utils/alert';
+import { confirmAction, showErrorPopup } from '@/utils/alert';
 import { ar } from '@/utils/format';
 import { goBack } from '@/utils/nav';
 
@@ -59,8 +59,36 @@ export default function ShopsScreen() {
   const colorOf = (shop: Shop) => categories?.find((c) => c.id === shop.categoryId)?.color;
 
   const open = (shop: Shop) => {
-    if (!addShop(shop)) {
+    const added = addShop(shop);
+    if (added === 'full') {
       showErrorPopup(`أقصى حاجة ${ar(MAX_SHOPS)} محلات في نفس الأوردر`, 'مينفعش تضيف محل تاني');
+      return;
+    }
+    if (added === 'single' && !picking) {
+      // just opening a shop (not adding one to the order): an unfinished order with other shops is still in the
+      // draft. A dashboard shop is ordered alone → offer to start a new order with this shop instead of refusing.
+      const others = draftShops.map((d) => d.name).join('، ');
+      confirmAction(
+        'تبدأ أوردر جديد؟',
+        shop.managed
+          ? `${shop.name} بيتطلب منه لوحده. عندك أوردر مكملتوش فيه (${others})، تمسحه وتبدأ أوردر من ${shop.name}؟`
+          : `عندك أوردر مكملتوش من ${others}، والمحل ده بيتطلب منه لوحده. تمسحه وتبدأ أوردر من ${shop.name}؟`,
+        'ابدأ أوردر جديد',
+        () => {
+          useOrderDraft.setState({ shops: [] }); // only the shops: address, payment and the rest stay
+          addShop(shop);
+          router.push('/shop-order');
+        },
+      );
+      return;
+    }
+    if (added === 'single') {
+      showErrorPopup(
+        shop.managed
+          ? `${shop.name} بيحضّر طلبك بنفسه، فلازم تطلب منه لوحده في أوردر منفصل`
+          : 'المحل اللي في الأوردر بيحضّر الطلب بنفسه، فمينفعش تضيف معاه محل تاني',
+        'مينفعش تضيف المحل ده',
+      );
       return;
     }
     if (picking) router.back();

@@ -13,6 +13,8 @@ export type OrderType = 'shops' | 'anything' | 'anywhere';
 export type OrderScope = 'inside' | 'outside';
 export type PaymentMethod = 'cash' | 'transfer';
 export type OrderStatus =
+  | 'shop_pending' // dashboard shop: waiting for the shop to accept
+  | 'preparing' // dashboard shop: accepted, being made (couriers see it ~10 min before ready)
   | 'new'
   | 'accepted'
   | 'to_shop'
@@ -64,6 +66,8 @@ export type OrderStop = {
   /** shop was outside its hours / switched off when ordered (info only) */
   closedWarning: boolean;
   status: 'pending' | 'arrived' | 'purchased';
+  /** products the customer picked from a dashboard shop (empty / missing for free-text stops) */
+  items?: StopItem[];
 };
 
 /** Courier of the customer's own order. Wallet and phone only while the order is in progress (accepted … to_customer). */
@@ -122,7 +126,7 @@ export type CustomerOrder = {
   paymentMethod: PaymentMethod;
   courier: AssignedCourier | null;
   pendingOffers: number;
-  cancelledBy: 'customer' | 'courier' | 'admin' | 'system' | null;
+  cancelledBy: 'customer' | 'courier' | 'admin' | 'system' | 'shop' | null;
   cancelReason: string | null;
   paidWith: PaymentMethod | null;
   /** transfer orders: the customer's payment screenshot (URL) and when they tapped "دفعت" */
@@ -145,6 +149,8 @@ export type CustomerOrder = {
   placesCount: number | null;
   /** EGP between two prices on the fee stepper (server config fee_step) */
   feeStep?: number;
+  /** dashboard shop orders only ("shop-first"): the shop's side; missing / null for normal orders */
+  shop?: ShopFlow | null;
 };
 
 export type Offer = {
@@ -197,6 +203,8 @@ export type FinalInvoice = {
   /** what the courier collects = items + fee − pointsDiscount */
   total: number;
   paymentMethod: PaymentMethod;
+  /** dashboard shop + transfer: the customer paid the items to the SHOP, so total = fee − discount only */
+  itemsPaidToShop?: boolean;
   /** every stop has an invoice */
   complete: boolean;
 };
@@ -284,7 +292,8 @@ export async function uploadVoiceNote(uri: string, durationSec: number): Promise
 }
 
 export async function createShopsOrder(body: {
-  stops: { shopId: number; requestText: string; voiceNoteId?: number }[];
+  /** dashboard shop: `items` = picked products (then text / voice are optional); one stop only */
+  stops: { shopId: number; requestText: string; voiceNoteId?: number; items?: { productId: number; quantity: number }[] }[];
   dropoff: DropoffBody;
   paymentMethod: PaymentMethod;
   /** outside the service area only: my proposed delivery fee (minFee..maxFee); ignored inside */
@@ -435,5 +444,39 @@ export async function rateOrder(
     ...body,
     comment: body.comment?.trim() || undefined,
   });
+  return data;
+}
+
+/** A product picked from a dashboard shop (snapshot at order time). */
+export type StopItem = { productId: number | null; name: string; unitPrice: number; quantity: number; lineTotal: number };
+
+/**
+ * Dashboard shop order ("shop-first"): the shop accepts with a prep time, then the order goes to couriers shortly
+ * before it's ready. Transfer orders: the customer pays the items to the SHOP's wallet, the shop confirms, and only
+ * then the timer starts (wallets are only sent while that payment is awaited).
+ */
+export type ShopFlow = {
+  shopId: number;
+  prepMinutes: number | null;
+  /** shop_pending: cancelled by the system if the shop hasn't answered by then */
+  shopDeadlineAt: string | null;
+  shopAcceptedAt: string | null;
+  /** when the food should be ready (null while a transfer isn't confirmed) */
+  readyAt: string | null;
+  releasedAt: string | null;
+  rejectReason: string | null;
+  paymentReportedAt: string | null;
+  paymentProofUrl: string | null;
+  paidAt: string | null;
+  itemsPaidToShop: boolean;
+  walletVodafoneCash: string | null;
+  walletInstapay: string | null;
+};
+
+/** "حوّلت للمحل": transfer order, shop accepted, not confirmed yet. Screenshot optional. */
+export async function reportShopPayment(orderId: number, photoUri: string | null): Promise<CustomerOrder> {
+  const form = new FormData();
+  if (photoUri) await appendImage(form, 'photo', photoUri);
+  const { data } = await api.post<CustomerOrder>(`/api/v1/orders/${orderId}/shop-payment`, form, { ...multipart(), timeout: 90_000 });
   return data;
 }

@@ -31,6 +31,7 @@ import { resetTo } from '@/utils/nav';
 
 import { CourierCard } from '../components/CourierCard';
 import { PaymentProofCard } from '../components/PaymentProofCard';
+import { ShopFlowCard } from '../components/ShopFlowCard';
 
 const CANCELLABLE = ['new', 'accepted', 'to_shop', 'buying'];
 
@@ -94,7 +95,10 @@ export default function TrackingScreen() {
   const { steps, current } = trackingSteps(order);
   const latest = [...invoices].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
   const ended = isEnded(order.status);
-  const canCancel = CANCELLABLE.includes(order.status) && invoices.length === 0;
+  // dashboard shop: only until the shop accepts
+  const atShop = order.status === 'shop_pending' || order.status === 'preparing';
+  const canCancel = order.shop ? order.status === 'shop_pending' : CANCELLABLE.includes(order.status) && invoices.length === 0;
+  const foodPaidToShop = !!order.shop && order.paymentMethod === 'transfer';
   const courier = order.courier ? courierView(order.courier) : null;
 
   return (
@@ -109,7 +113,7 @@ export default function TrackingScreen() {
           paddingBottom={20}>
           {courier ? (
             <CourierCard courier={courier} unread={unread} orderId={order.id} />
-          ) : !ended ? (
+          ) : !ended && !atShop ? (
             <View style={styles.searching}>
               <ActivityIndicator color={colors.primary} />
               <AppText size={fontSize.body} weight="bold" style={styles.flex}>
@@ -122,7 +126,9 @@ export default function TrackingScreen() {
       contentStyle={styles.body}>
       {ended ? <EndedNotice order={order} /> : null}
 
-      {latest && !ended ? (
+      <ShopFlowCard order={order} invoices={invoices} onChange={setOrder} />
+
+      {latest && !ended && !atShop ? (
         <Pressable
           onPress={() => router.push({ pathname: '/invoice', params: { id: String(order.id), invoice: String(latest.id) } })}
           accessibilityRole="button"
@@ -176,7 +182,7 @@ export default function TrackingScreen() {
         />
         <KeyValueRow
           label="الدفع"
-          value={order.paymentMethod === 'transfer' ? 'للمندوب: تحويل' : 'للمندوب: كاش'}
+          value={foodPaidToShop ? 'الأكل: تحويل للمحل · التوصيل: للمندوب' : order.paymentMethod === 'transfer' ? 'للمندوب: تحويل' : 'للمندوب: كاش'}
           color={colors.textMuted}
           valueColor={colors.text}
           valueWeight="bold"
@@ -203,13 +209,15 @@ export default function TrackingScreen() {
         <>
           <Button variant="danger" title="إلغاء الأوردر" onPress={cancel} loading={cancelling} style={styles.cancel} />
           <AppText size={fontSize.sm} color={colors.textMuted} center>
-            تقدر تلغي لحد ما المندوب يعمل أول فاتورة. المندوب يقدر يلغي لحد ما يستلم الحاجة من المحل، وساعتها طلبك بيرجع لباقي المناديب أوتوماتيك.
+            {order.shop
+              ? 'تقدر تلغي لحد ما المحل يوافق ويبدأ يحضّر.'
+              : 'تقدر تلغي لحد ما المندوب يعمل أول فاتورة. المندوب يقدر يلغي لحد ما يستلم الحاجة من المحل، وساعتها طلبك بيرجع لباقي المناديب أوتوماتيك.'}
           </AppText>
         </>
       ) : (
         <Notice tone="neutral" icon={<LockIcon size={20} color={colors.textMuted} strokeWidth={2} />}>
           <AppText size={fontSize.body2} lineHeight={1.6} color={colors.textMuted}>
-            مينفعش تلغي دلوقتي لأن المندوب اشترى أول حاجة. لو في مشكلة كلّم المندوب أو{' '}
+            {order.shop ? 'مينفعش تلغي دلوقتي لأن المحل بدأ يحضّر طلبك. لو في مشكلة كلّم' : 'مينفعش تلغي دلوقتي لأن المندوب اشترى أول حاجة. لو في مشكلة كلّم المندوب أو'}{' '}
             <LinkText weight="bold" onPress={() => showInfo('الدعم', 'فريق الدعم هيتواصل معاك على رقمك في أقرب وقت.')}>
               الدعم
             </LinkText>
@@ -262,11 +270,22 @@ function OrderLines({ order, invoices }: { order: CustomerOrder; invoices: Invoi
       {order.stops.map((s) => {
         const invoiced = invoices.some((i) => i.stopId === s.id);
         return (
-          <KeyValueRow
-            key={s.id}
-            label={`${ar(s.seq)}. ${s.shopName}`}
-            value={<StatusPill label={invoiced ? 'الفاتورة وصلت' : 'لسه'} tone={invoiced ? 'warning' : 'neutral'} />}
-          />
+          <View key={s.id} style={styles.stop}>
+            <KeyValueRow
+              label={`${ar(s.seq)}. ${s.shopName}`}
+              value={<StatusPill label={invoiced ? 'الفاتورة وصلت' : order.shop ? 'المحل بيسعّر' : 'لسه'} tone={invoiced ? 'warning' : 'neutral'} />}
+            />
+            {/* products picked from a dashboard shop */}
+            {s.items?.map((it, k) => (
+              <KeyValueRow
+                key={k}
+                label={`${it.name} × ${ar(it.quantity)}`}
+                value={money(it.lineTotal)}
+                size={fontSize.body2}
+                color={colors.textMuted}
+              />
+            ))}
+          </View>
         );
       })}
     </>
@@ -306,4 +325,5 @@ const styles = StyleSheet.create({
   },
   invoiceIcon: { width: 42, height: 42, borderRadius: radii.md, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' },
   cancel: { height: 50, borderRadius: radii.input, backgroundColor: colors.surface },
+  stop: { gap: spacing.xs },
 });

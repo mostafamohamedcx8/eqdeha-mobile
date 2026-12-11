@@ -5,7 +5,26 @@ import type { DropoffBody, OrderScope, PaymentMethod } from '@/api/orders';
 import { MAX_SHOPS } from '@/features/orders/limits';
 
 /** A shop picked from GET /api/v1/shops (snapshot for 07-ShopOrder) + what the customer wants from it. */
-export type DraftShop = { shopId: number; name: string; categoryName: string; street: string; note: string; voice: DraftVoice | null };
+/**
+ * A picked shop + what the customer wants from it. `managed` = a dashboard shop: it must be ordered ALONE and the
+ * customer may pick its products (`cart`, then the note / voice are optional).
+ */
+export type DraftShop = {
+  shopId: number;
+  name: string;
+  categoryName: string;
+  street: string;
+  note: string;
+  voice: DraftVoice | null;
+  managed: boolean;
+  cart: CartLine[];
+};
+
+/** One picked product of a dashboard shop. */
+export type CartLine = { productId: number; name: string; price: number; qty: number };
+
+/** addShop: ok · full (max shops) · single (a dashboard shop can't share an order) */
+export type AddShopResult = 'ok' | 'full' | 'single';
 
 /** A recording made on this phone, not uploaded yet (uploaded when the order is sent). */
 export type DraftVoice = { uri: string; durationSec: number };
@@ -73,7 +92,9 @@ type OrderDraftState = {
   /** kept after an order is placed, so the next order starts with the same address */
   delivery: DraftDropoff | null;
 
-  addShop: (shop: Pick<Shop, 'id' | 'name' | 'categoryName' | 'street'>) => boolean;
+  addShop: (shop: Pick<Shop, 'id' | 'name' | 'categoryName' | 'street' | 'managed'>) => AddShopResult;
+  /** set a product's quantity in a dashboard shop's cart (0 = remove) */
+  setQty: (shopId: number, product: { id: number; name: string; price: number }, qty: number) => void;
   removeShop: (shopId: number) => void;
   setShopNote: (shopId: number, note: string) => void;
   setShopVoice: (shopId: number, voice: DraftVoice | null) => void;
@@ -111,11 +132,33 @@ export const useOrderDraft = create<OrderDraftState>((set, get) => ({
 
   addShop: (shop) => {
     const { shops } = get();
-    if (shops.some((s) => s.shopId === shop.id)) return true;
-    if (shops.length >= MAX_SHOPS) return false;
-    set({ shops: [...shops, { shopId: shop.id, name: shop.name, categoryName: shop.categoryName, street: shop.street, note: '', voice: null }] });
-    return true;
+    if (shops.some((s) => s.shopId === shop.id)) {
+      // already in the order: refresh the "has a dashboard" flag (the shop may have got its account since)
+      set({ shops: shops.map((s) => (s.shopId === shop.id ? { ...s, managed: !!shop.managed } : s)) });
+      return 'ok';
+    }
+    // a dashboard shop is ordered alone (the shop prepares it first)
+    if (shops.length > 0 && (shop.managed || shops.some((s) => s.managed))) return 'single';
+    if (shops.length >= MAX_SHOPS) return 'full';
+    set({
+      shops: [
+        ...shops,
+        { shopId: shop.id, name: shop.name, categoryName: shop.categoryName, street: shop.street, note: '', voice: null, managed: !!shop.managed, cart: [] },
+      ],
+    });
+    return 'ok';
   },
+  setQty: (shopId, product, qty) =>
+    set((s) => ({
+      shops: s.shops.map((x) => {
+        if (x.shopId !== shopId) return x;
+        const n = Math.max(0, Math.min(50, Math.round(qty)));
+        if (n === 0) return { ...x, cart: x.cart.filter((l) => l.productId !== product.id) };
+        const line = { productId: product.id, name: product.name, price: product.price, qty: n };
+        const has = x.cart.some((l) => l.productId === product.id);
+        return { ...x, cart: has ? x.cart.map((l) => (l.productId === product.id ? line : l)) : [...x.cart, line] };
+      }),
+    })),
   removeShop: (shopId) => set((s) => ({ shops: s.shops.filter((x) => x.shopId !== shopId) })),
   setShopNote: (shopId, note) => set((s) => ({ shops: s.shops.map((x) => (x.shopId === shopId ? { ...x, note } : x)) })),
   setShopVoice: (shopId, voice) => set((s) => ({ shops: s.shops.map((x) => (x.shopId === shopId ? { ...x, voice } : x)) })),

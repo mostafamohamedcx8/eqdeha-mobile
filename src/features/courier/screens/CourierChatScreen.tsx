@@ -9,7 +9,7 @@ import { AppText, Avatar, BackButton, Button, ChatBubble, ChatComposer, FilterCh
 import { requestText, ServerVoice } from '@/components/VoiceNote';
 import { courierStatusText, isBeforePickup, isCourierActive, nextStep, nextStop, PROGRESS_INDEX } from '@/features/courier/courierFlow';
 import { idParam, useCourierOrder } from '@/features/courier/useCourierOrder';
-import { orderLabel } from '@/features/orders/orderView';
+import { orderLabel, timeText } from '@/features/orders/orderView';
 import { FinalInvoiceChatCard } from '@/features/chat/FinalInvoiceChatCard';
 import { chatRows, finalInvoiceKey, latestFinalLine, type ChatRow } from '@/features/chat/chatView';
 import { useOrderChat } from '@/features/chat/useOrderChat';
@@ -113,7 +113,9 @@ export default function CourierChatScreen() {
   const firstName = order.customer.name.split(' ')[0] ?? '';
   const share = Math.round((order.deliveryFee - order.commissionAmount) * 100) / 100;
   // give the order back: only before the first invoice (same limit as the customer's cancel)
-  const canGiveBack = isBeforePickup(order.status) && invoices.length === 0;
+  // dashboard shop orders: the invoice is the shop's, so giving back is allowed until pickup
+  const canGiveBack = isBeforePickup(order.status) && (invoices.length === 0 || !!order.shop);
+  const shopBill = invoices.reduce((t, i) => t + i.total, 0);
 
   const runStep = () => (step.kind === 'call' ? runAction(step.run) : undefined);
   const runAction = async (fn: () => Promise<CourierOrder>) => {
@@ -291,6 +293,20 @@ export default function CourierChatScreen() {
         </AppText>
         {order.type === 'shops' ? (
           <>
+            {order.shop ? (
+              <View style={styles.shopNote}>
+                <AppText size={fontSize.body2} weight="bold" lineHeight={1.6} color={colors.warningText}>
+                  {order.shop.itemsPaidToShop
+                    ? `المحل جهّز الأوردر والعميل دفع تمنه للمحل (${money(shopBill)}). استلمه بس، وحصّل من العميل التوصيل.`
+                    : `المحل جهّز الأوردر وعمل الفاتورة (${money(shopBill)}). ادفعها للمحل كاش وانت بتستلم، وحصّلها من العميل مع التوصيل.`}
+                </AppText>
+                {order.shop.readyAt ? (
+                  <AppText size={fontSize.sm} color={colors.warningText}>
+                    {`الأكل جاهز حوالي ${timeText(order.shop.readyAt)}`}
+                  </AppText>
+                ) : null}
+              </View>
+            ) : null}
             {canPickStop ? (
               <AppText size={fontSize.sm} color={colors.textMuted}>
                 رتّب مشوارك زي ما يريحك: دوس على المحل اللي هتروحه الأول
@@ -429,6 +445,7 @@ export default function CourierChatScreen() {
 }
 
 const styles = StyleSheet.create({
+  shopNote: { gap: spacing.xs, padding: spacing.ml, borderRadius: radii.md, backgroundColor: colors.warningBg },
   flex: { flex: 1 },
   voiceStop: { flex: 1, gap: spacing.sm },
   stop: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, padding: spacing.md, borderRadius: radii.md, borderWidth: 1, borderColor: colors.border },

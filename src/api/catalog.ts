@@ -54,6 +54,10 @@ export type Shop = {
    * delivered, closed, cancelled and expired orders don't count.
    */
   activeOrderId?: number | null;
+  /** the shop has its own dashboard: it gets the order first (prep time), must be ordered ALONE, and may list products */
+  managed?: boolean;
+  /** GET /shops/{id} of a managed shop: its available products (missing on the list) */
+  products?: Product[];
 };
 
 export type ShopsQuery = {
@@ -76,3 +80,16 @@ export async function getShop(id: number): Promise<Shop> {
   const { data } = await api.get<Shop>(`/api/v1/shops/${id}`);
   return data;
 }
+
+/** A dashboard shop's product (GET /api/v1/shops/{id} → products). */
+export type Product = {
+  id: number;
+  shopId: number;
+  name: string;
+  description: string | null;
+  price: number;
+  /** relative path (use fileUrl()), may be null */
+  photoUrl: string | null;
+  isAvailable: boolean;
+  sortOrder: number;
+};

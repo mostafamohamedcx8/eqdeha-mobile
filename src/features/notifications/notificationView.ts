@@ -43,6 +43,14 @@ const KIND: Record<string, NotificationKind> = {
   courier_rejected: 'cancel',
   complaint_reply: 'chat',
   complaint_closed: 'order',
+  // dashboard shop orders
+  shop_accepted: 'order',
+  shop_accepted_transfer: 'money',
+  shop_paid: 'order',
+  order_released: 'order',
+  shop_rejected: 'cancel',
+  shop_timeout: 'cancel',
+  shop_payment_timeout: 'cancel',
 };
 
 export const notificationKind = (type: string): NotificationKind => KIND[type] ?? 'pending';

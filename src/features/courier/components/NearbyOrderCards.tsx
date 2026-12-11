@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import type { FeedItem } from '@/api/courier';
 import { AppText, Button, Card, StatusPill } from '@/components/ui';
 import { OrderVoiceNotes, requestText } from '@/components/VoiceNote';
-import { shopsWord } from '@/features/orders/orderView';
+import { shopsWord, timeText } from '@/features/orders/orderView';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { ar, money } from '@/utils/format';
 
@@ -60,7 +60,15 @@ function AcceptOrLocked({ locked, onAccept, label, small, busy }: { locked: bool
   return <Button title={label} weight="extrabold" textSize={small ? 14 : 15} onPress={onAccept} loading={busy} style={small ? styles.acceptSm : styles.accept} />;
 }
 
-function ClosedHint({ show }: { show: boolean }) {
+/** Dashboard shop: the food is being prepared (ready ~ time; the shop's bill is final). Else the closed-shop hint. */
+function ClosedHint({ show, shop }: { show: boolean; shop?: FeedItem['shop'] }) {
+  if (shop) {
+    return (
+      <AppText size={fontSize.sm} weight="semibold" color={colors.successText}>
+        {`المحل بيحضّر الأوردر${shop.readyAt ? ` · جاهز حوالي ${timeText(shop.readyAt)}` : ''}${shop.itemsPaidToShop ? ' · مدفوع للمحل' : ''}`}
+      </AppText>
+    );
+  }
   if (!show) return null;
   return (
     <AppText size={fontSize.sm} weight="semibold" color={colors.warningText}>
@@ -106,7 +114,7 @@ export function FixedShopsCard({ order, locked, busy, onAccept, extra }: CardPro
                 ? buyFrom(order)
                 : `${shopsWord(order.stops.length)} · ${first?.shopStreet ?? ''}`}
             </AppText>
-            <ClosedHint show={order.closedWarning} />
+            <ClosedHint show={order.closedWarning} shop={order.shop} />
           </View>
           <View>
             <AppText size={fontSize.body} weight="bold">
@@ -162,7 +170,7 @@ export function SimpleOrderCard({ order, locked, busy, onAccept }: CardProps) {
         <AppText size={fontSize.sm} color={colors.textMuted}>
           {`${s?.shopStreet ?? ''} ← ${dropText(order)}`}
         </AppText>
-        <ClosedHint show={order.closedWarning} />
+        <ClosedHint show={order.closedWarning} shop={order.shop} />
       </View>
       <View style={styles.simpleEnd}>
         <AppText size={fontSize.h4} weight="extrabold">
@@ -234,7 +242,7 @@ export function NegotiableCard({ order, offer, locked, busy, onChange, onSend, o
         {shops ? order.stops.map((s) => s.shopName).join(' + ') : `"${requestText(order.description, !!order.voiceNote)}"`}
       </AppText>
       <OrderVoiceNotes order={order} />
-      <ClosedHint show={order.closedWarning} />
+      <ClosedHint show={order.closedWarning} shop={order.shop} />
       <AppText size={fontSize.sm} color={colors.textMuted}>
         {`${where} ← ${dropText(order)}`}
       </AppText>

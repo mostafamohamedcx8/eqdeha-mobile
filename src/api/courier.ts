@@ -1,7 +1,7 @@
 import type { PageResponse } from './catalog';
 import { api } from './client';
 import { appendImage, multipart } from './multipart';
-import type { FinalInvoice, Invoice, OrderScope, OrderStatus, OrderStop, PaymentMethod, VoiceNote } from './orders';
+import type { FinalInvoice, Invoice, OrderScope, OrderStatus, OrderStop, PaymentMethod, ShopFlow, VoiceNote } from './orders';
 
 /*
  * Courier endpoints (/api/v1/courier/**) — mirrors the backend CourierDtos / OrderDtos.
@@ -83,6 +83,8 @@ export type FeedItem = {
   dropoff?: CourierOrder['dropoff'];
   /** EGP between two prices on my offer stepper (server config fee_step) */
   feeStep?: number;
+  /** dashboard shop order: the food is being prepared, readyAt = when it's ready */
+  shop?: ShopFlow | null;
   createdAt: string;
   expiresAt: string;
 };
@@ -140,6 +142,8 @@ export type CourierOrder = {
   pickedUpAt: string | null;
   deliveredAt: string | null;
   cancelledAt: string | null;
+  /** dashboard shop order: the shop made the invoice (no upload), itemsPaidToShop → collect the fee only */
+  shop?: ShopFlow | null;
 };
 
 export type DeliveryResult = {

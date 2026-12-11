@@ -128,7 +128,12 @@ export default function CourierDeliverScreen() {
       <Card padding={spacing.xl} gap={spacing.md}>
         <SectionTitle>الفاتورة النهائية</SectionTitle>
         {final.invoices.map((inv) => (
-          <KeyValueRow key={inv.invoiceId} label={invoiceName(inv, final.invoices.length)} value={money(inv.total)} color={colors.textMuted} />
+          <KeyValueRow
+            key={inv.invoiceId}
+            label={final.itemsPaidToShop ? `${invoiceName(inv, final.invoices.length)} (العميل دفعه للمحل)` : invoiceName(inv, final.invoices.length)}
+            value={final.itemsPaidToShop ? `✓ ${money(inv.total)}` : money(inv.total)}
+            color={final.itemsPaidToShop ? colors.successText : colors.textMuted}
+          />
         ))}
         <KeyValueRow label="التوصيل" value={money(final.deliveryFee)} color={colors.textMuted} />
         {final.pointsDiscount > 0 ? (

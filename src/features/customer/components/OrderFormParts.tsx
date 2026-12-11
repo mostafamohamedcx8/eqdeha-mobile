@@ -2,17 +2,52 @@ import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import type { PaymentMethod } from '@/api/orders';
-import { HomeIcon } from '@/components/icons';
-import { AppText, OptionButton } from '@/components/ui';
+import { BagIcon, CheckIcon, HomeIcon, WalletIcon } from '@/components/icons';
+import { AppText } from '@/components/ui';
 import { type DraftDropoff, hasPoint } from '@/store/orderDraft';
 import { colors, fontSize, radii, spacing } from '@/theme';
 
-/** "كاش / تحويل للمندوب" two-choice grid (07, 08). */
-export function PaymentChoice({ value, onChange }: { value: PaymentMethod; onChange: (v: PaymentMethod) => void }) {
+/**
+ * "كاش / تحويل" as two cards (07, 08): icon, title and who gets the money. `shop` = a dashboard shop order: the
+ * transfer goes to the SHOP for the food (the courier only takes the delivery fee).
+ */
+export function PaymentChoice({ value, onChange, shop }: { value: PaymentMethod; onChange: (v: PaymentMethod) => void; shop?: boolean }) {
+  const options: { id: PaymentMethod; title: string; sub: string; icon: (c: string) => React.ReactNode }[] = [
+    { id: 'cash', title: 'كاش', sub: 'للمندوب وهو بيسلّمك', icon: (c) => <BagIcon size={22} color={c} /> },
+    {
+      id: 'transfer',
+      title: shop ? 'تحويل للمحل' : 'تحويل للمندوب',
+      sub: shop ? 'فودافون كاش أو إنستاباي' : 'على محفظة المندوب',
+      icon: (c) => <WalletIcon size={22} color={c} />,
+    },
+  ];
   return (
-    <View style={styles.grid}>
-      <OptionButton size="sm" label="كاش" selected={value === 'cash'} onPress={() => onChange('cash')} />
-      <OptionButton size="sm" label="تحويل للمندوب" selected={value === 'transfer'} onPress={() => onChange('transfer')} />
+    <View style={styles.grid} accessibilityRole="radiogroup">
+      {options.map((o) => {
+        const on = value === o.id;
+        return (
+          <Pressable
+            key={o.id}
+            onPress={() => onChange(o.id)}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: on }}
+            accessibilityLabel={`${o.title}، ${o.sub}`}
+            style={[styles.pay, on ? styles.payOn : styles.payOff]}>
+            {on ? (
+              <View style={styles.payCheck}>
+                <CheckIcon size={12} color={colors.textOnPrimary} strokeWidth={3} />
+              </View>
+            ) : null}
+            <View style={[styles.payIcon, on && styles.payIconOn]}>{o.icon(on ? colors.textOnPrimary : colors.primary)}</View>
+            <AppText size={fontSize.md} weight="extrabold" color={on ? colors.primary : colors.text} center>
+              {o.title}
+            </AppText>
+            <AppText size={fontSize.xs} color={colors.textMuted} center>
+              {o.sub}
+            </AppText>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -79,6 +114,29 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   wrap: { gap: spacing.xs },
   grid: { flexDirection: 'row', gap: spacing.md },
+  pay: {
+    flex: 1,
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingVertical: spacing.lg,
+    paddingHorizontal: spacing.md,
+    borderRadius: radii.input,
+  },
+  payOff: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  payOn: { backgroundColor: colors.primaryTint, borderWidth: 2, borderColor: colors.primary },
+  payIcon: { width: 44, height: 44, borderRadius: radii.pill, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.primaryTint, marginBottom: spacing.xs },
+  payIconOn: { backgroundColor: colors.primary },
+  payCheck: {
+    position: 'absolute',
+    top: spacing.md,
+    start: spacing.md,
+    width: 20,
+    height: 20,
+    borderRadius: radii.pill,
+    backgroundColor: colors.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   address: {
     flexDirection: 'row',
     alignItems: 'center',

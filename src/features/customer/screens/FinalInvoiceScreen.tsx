@@ -182,7 +182,11 @@ export default function FinalInvoiceScreen() {
             {`لسه ${final.invoices.length ? 'في فواتير جاية' : 'مفيش فواتير'} — الإجمالي بيتحدّث أول ما المندوب يشتري.`}
           </AppText>
         ) : null}
-        <KeyValueRow label="تمن الحاجات" value={money(final.itemsTotal)} color={colors.textMuted} />
+        <KeyValueRow
+          label={final.itemsPaidToShop ? "تمن الأكل (اتدفع للمحل بالتحويل)" : "تمن الحاجات"}
+          value={final.itemsPaidToShop ? `✓ ${money(final.itemsTotal)}` : money(final.itemsTotal)}
+          color={final.itemsPaidToShop ? colors.successText : colors.textMuted}
+        />
         <KeyValueRow label={order.type === 'shops' ? `التوصيل (${shopsWord(n)})` : 'التوصيل'} value={money(final.deliveryFee)} color={colors.textMuted} />
         {final.pointsDiscount > 0 ? (
           <KeyValueRow label="خصم النقاط (من التوصيل)" value={`−${money(final.pointsDiscount)}`} color={colors.successText} valueColor={colors.successText} />

@@ -27,6 +27,7 @@ import { ar, money, moneyPlus } from '@/utils/format';
 import { goBack } from '@/utils/nav';
 
 import { DeliveryAddressRow, PaymentChoice } from '../components/OrderFormParts';
+import { cartTotal, ProductPicker } from '../components/ProductPicker';
 
 /** Order box placeholder (the backend has no per-shop example text). */
 const ORDER_HINT = 'اكتب كل حاجة عايزها والكمية، مثلاً: ٢ لبن وكيس سكر';
@@ -120,7 +121,7 @@ export default function ShopOrderScreen() {
 
   const order = async () => {
     setSubmitted(true);
-    if (n === 0 || draft.shops.some((s) => !s.note.trim() && !s.voice) || !delivery || tooFar || sending) return;
+    if (n === 0 || draft.shops.some((s) => !s.note.trim() && !s.voice && s.cart.length === 0) || !delivery || tooFar || sending) return;
     setSending(true);
     try {
       // recordings go up first; the order then points at them
@@ -128,6 +129,7 @@ export default function ShopOrderScreen() {
         draft.shops.map(async (s) => ({
           shopId: s.shopId,
           requestText: s.note.trim(),
+          ...(s.cart.length ? { items: s.cart.map((l) => ({ productId: l.productId, quantity: l.qty })) } : {}),
           ...(s.voice ? { voiceNoteId: (await uploadVoiceNote(s.voice.uri, s.voice.durationSec)).id ?? undefined } : {}),
         })),
       );
@@ -149,6 +151,9 @@ export default function ShopOrderScreen() {
     }
   };
 
+  /** a dashboard shop is in the order: it's alone (no "add shop"), transfer = pay the SHOP for the food */
+  const managed = draft.shops.some((s) => s.managed);
+  const foodTotal = draft.shops.reduce((t, s) => t + cartTotal(s.cart), 0);
   const feeText = offer != null ? `${money(offer)} توصيل` : price ? `${money(price.min)} توصيل` : undefined;
 
   return (
@@ -168,7 +173,7 @@ export default function ShopOrderScreen() {
       }
       contentStyle={styles.body}>
       {draft.shops.map((d, i) => {
-        const missing = submitted && !d.note.trim() && !d.voice;
+        const missing = submitted && !d.note.trim() && !d.voice && d.cart.length === 0;
         return (
           <Card key={d.shopId} padding={spacing.xl} gap={spacing.ml}>
             <View style={styles.shopHead}>
@@ -195,13 +200,23 @@ export default function ShopOrderScreen() {
                 </Pressable>
               ) : null}
             </View>
+            {d.managed ? (
+              <>
+                <View style={styles.managedNote}>
+                  <AppText size={fontSize.sm} lineHeight={1.6} color={colors.warningText}>
+                    المحل ده بيحضّر طلبك بنفسه: هيوافق ويقولك هيخلص إمتى، والمندوب يتحرك لما الأكل يقرب يجهز
+                  </AppText>
+                </View>
+                <ProductPicker shopId={d.shopId} cart={d.cart} onQty={(p, q) => draft.setQty(d.shopId, p, q)} />
+              </>
+            ) : null}
             <TextArea
               value={d.note}
               onChangeText={(t) => draft.setShopNote(d.shopId, t)}
-              placeholder={ORDER_HINT}
+              placeholder={d.managed ? 'عايز حاجة مش في المنيو أو ملاحظة؟ اكتبها هنا (اختياري)' : ORDER_HINT}
               maxLength={500}
               accessibilityLabel={`عايز إيه من ${d.name}`}
-              error={missing ? 'اكتب أو سجّل عايز إيه من المحل ده' : null}
+              error={missing ? (d.managed ? 'اختار من المنيو أو اكتب عايز إيه' : 'اكتب أو سجّل عايز إيه من المحل ده') : null}
             />
             <VoiceRecorder
               value={d.voice ?? null}
@@ -220,7 +235,7 @@ export default function ShopOrderScreen() {
         </Card>
       ) : null}
 
-      {full ? (
+      {managed ? null : full ? (
         <AppText size={fontSize.body2} color={colors.textMuted} center>
           {`وصلت لأقصى عدد (${ar(MAX_SHOPS)} محلات في الأوردر)`}
         </AppText>
@@ -247,9 +262,11 @@ export default function ShopOrderScreen() {
 
       <Card padding={spacing.xl} gap={spacing.md}>
         <SectionTitle>هتدفع إزاي؟</SectionTitle>
-        <PaymentChoice value={draft.payment} onChange={draft.setPayment} />
+        <PaymentChoice value={draft.payment} onChange={draft.setPayment} shop={managed} />
         <AppText size={fontSize.sm} color={colors.textMuted}>
-          وهتكسب نقاط على كل أوردر يتسلّم
+          {managed && draft.payment === 'transfer'
+            ? 'تحويل: بعد ما المحل يوافق هتحوّل تمن الأكل على محفظة المحل مباشرة، والمندوب ياخد منك التوصيل بس'
+            : 'وهتكسب نقاط على كل أوردر يتسلّم'}
         </AppText>
       </Card>
 
@@ -301,7 +318,11 @@ export default function ShopOrderScreen() {
           </AppText>
         )}
         <AppText size={fontSize.sm} lineHeight={1.6} color={colors.textMuted}>
-          تمن الحاجات بيظهرلك في فاتورة كل محل بعد ما المندوب يشتري، ومعاها صورة الحاجة.
+          {managed
+            ? foodTotal > 0
+              ? `تمن الأكل ${money(foodTotal)} حسب أسعار المحل (لو كتبت حاجة زيادة المحل هيسعّرها وهو بيوافق).`
+              : 'المحل هيسعّر طلبك وهو بيوافق، وهتشوف الفاتورة قبل ما المندوب يتحرك.'
+            : 'تمن الحاجات بيظهرلك في فاتورة كل محل بعد ما المندوب يشتري، ومعاها صورة الحاجة.'}
         </AppText>
       </Card>
     </ScreenContainer>
@@ -313,6 +334,7 @@ const styles = StyleSheet.create({
   body: { padding: spacing.xxl, gap: spacing.lg },
   shopHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.ml },
   num: { width: 40, height: 40, borderRadius: radii.md, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
+  managedNote: { backgroundColor: colors.warningBg, borderRadius: radii.md, padding: spacing.ml },
   remove: { width: 40, height: 40, borderRadius: radii.md, backgroundColor: colors.dangerBg, alignItems: 'center', justifyContent: 'center' },
   add: {
     height: 54,
