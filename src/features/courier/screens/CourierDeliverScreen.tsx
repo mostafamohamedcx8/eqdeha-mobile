@@ -130,9 +130,9 @@ export default function CourierDeliverScreen() {
         {final.invoices.map((inv) => (
           <KeyValueRow
             key={inv.invoiceId}
-            label={final.itemsPaidToShop ? `${invoiceName(inv, final.invoices.length)} (العميل دفعه للمحل)` : invoiceName(inv, final.invoices.length)}
-            value={final.itemsPaidToShop ? `✓ ${money(inv.total)}` : money(inv.total)}
-            color={final.itemsPaidToShop ? colors.successText : colors.textMuted}
+            label={(inv.paidToShop ?? final.itemsPaidToShop) ? `${invoiceName(inv, final.invoices.length)} (العميل دفعه للمحل)` : invoiceName(inv, final.invoices.length)}
+            value={(inv.paidToShop ?? final.itemsPaidToShop) ? `✓ ${money(inv.total)}` : money(inv.total)}
+            color={(inv.paidToShop ?? final.itemsPaidToShop) ? colors.successText : colors.textMuted}
           />
         ))}
         <KeyValueRow label="التوصيل" value={money(final.deliveryFee)} color={colors.textMuted} />

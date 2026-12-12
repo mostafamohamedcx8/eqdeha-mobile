@@ -6,7 +6,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import type { Category } from '@/api/catalog';
 import { fileUrl } from '@/api/config';
 import { CategoryIcon, isCategoryIconKey } from '@/components/CategoryIcon';
-import { BellIcon, GlobeIcon, HomeIcon, StarFilledIcon } from '@/components/icons';
+import { BellIcon, ChevronLeftIcon, GlobeIcon, HomeIcon, StarFilledIcon } from '@/components/icons';
 import { AppText, Header, LinkText, ScreenContainer } from '@/components/ui';
 import { useCategories } from '@/store/categories';
 import { useNotifications } from '@/store/notifications';
@@ -207,6 +207,8 @@ export default function HomeScreen() {
         </Pressable>
       </View>
 
+      <RestaurantsCard />
+
       <View style={styles.shopsCard}>
         <View style={styles.shopsHead}>
           <View style={styles.flex}>
@@ -227,8 +229,72 @@ export default function HomeScreen() {
   );
 }
 
+/**
+ * "اطلب أي حاجة من المطاعم والمشويات": the shops with a dashboard (they prepare the order themselves, the courier
+ * picks it up ready). They are listed only here, never in the shops section below.
+ */
+function RestaurantsCard() {
+  return (
+    <Pressable
+      onPress={() => router.push({ pathname: '/shops', params: { managed: '1' } })}
+      style={({ pressed }) => [styles.food, pressed && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityLabel="اطلب أي حاجة من المطاعم والمشويات">
+      {/* big faint flame in the corner: decoration only */}
+      <View style={styles.foodDeco} pointerEvents="none">
+        <CategoryIcon icon="grill" color={colors.primaryLight} size={132} />
+      </View>
+      <View style={styles.foodIcon}>
+        <CategoryIcon icon="grill" color={colors.primary} size={34} />
+      </View>
+      <View style={styles.flex}>
+        <AppText size={fontSize.body2} weight="semibold" color={colors.accent}>
+          اطلب أي حاجة
+        </AppText>
+        <AppText size={fontSize.h3} weight="extrabold" color={colors.textOnPrimary} lineHeight={1.3}>
+          من المطاعم والمشويات
+        </AppText>
+        <AppText size={fontSize.sm} color={colors.textOnPrimaryMuted}>
+          المطعم بيجهّز طلبك، والمندوب بيستلمه جاهز
+        </AppText>
+      </View>
+      <View style={styles.foodGo}>
+        <ChevronLeftIcon size={20} color={colors.primary} />
+      </View>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  pressed: { opacity: 0.9 },
+  food: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xl,
+    paddingVertical: spacing.s24,
+    paddingHorizontal: spacing.s20,
+    borderRadius: radii.cardLg,
+    backgroundColor: colors.primaryDark,
+    overflow: 'hidden',
+  },
+  foodDeco: { position: 'absolute', end: -26, bottom: -34, opacity: 0.55 },
+  foodIcon: {
+    width: 60,
+    height: 60,
+    borderRadius: 30,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  foodGo: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: colors.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   actions: { flexDirection: 'row', gap: spacing.md },
   pointsChip: {

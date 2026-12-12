@@ -7,7 +7,7 @@ import { giveBackOrder, type CourierOrder } from '@/api/courier';
 import { CameraLensIcon, PhoneCallIcon, PinIcon } from '@/components/icons';
 import { AppText, Avatar, BackButton, Button, ChatBubble, ChatComposer, FilterChip, Header, LinkText, ScreenContainer, useDesignInsets } from '@/components/ui';
 import { requestText, ServerVoice } from '@/components/VoiceNote';
-import { courierStatusText, isBeforePickup, isCourierActive, nextStep, nextStop, PROGRESS_INDEX } from '@/features/courier/courierFlow';
+import { courierStatusText, isBeforePickup, isCourierActive, nextStep, nextStop, PROGRESS_INDEX, restaurantStops } from '@/features/courier/courierFlow';
 import { idParam, useCourierOrder } from '@/features/courier/useCourierOrder';
 import { orderLabel, timeText } from '@/features/orders/orderView';
 import { FinalInvoiceChatCard } from '@/features/chat/FinalInvoiceChatCard';
@@ -112,10 +112,15 @@ export default function CourierChatScreen() {
   const newest = rows[rows.length - 1]?.message.id ?? '';
   const firstName = order.customer.name.split(' ')[0] ?? '';
   const share = Math.round((order.deliveryFee - order.commissionAmount) * 100) / 100;
-  // give the order back: only before the first invoice (same limit as the customer's cancel)
-  // dashboard shop orders: the invoice is the shop's, so giving back is allowed until pickup
-  const canGiveBack = isBeforePickup(order.status) && (invoices.length === 0 || !!order.shop);
-  const shopBill = invoices.reduce((t, i) => t + i.total, 0);
+  // give the order back: only before MY first invoice (same limit as the customer's cancel); a restaurant's own
+  // invoice doesn't count, so a restaurant-only order can be given back until pickup
+  const restaurants = restaurantStops(order);
+  const restaurantIds = new Set(restaurants.map((s) => s.id));
+  const canGiveBack = isBeforePickup(order.status) && invoices.every((i) => i.stopId != null && restaurantIds.has(i.stopId));
+  const shopBill = invoices.filter((i) => i.stopId != null && restaurantIds.has(i.stopId)).reduce((t, i) => t + i.total, 0);
+  const restaurantNames = restaurants.map((s) => s.shopName).join(' و');
+  const restaurantPaid = restaurants.length > 0 && restaurants.every((s) => (s.shop ?? order.shop)?.itemsPaidToShop);
+  const otherShops = order.stops.filter((s) => !restaurantIds.has(s.id)).map((s) => s.shopName).join(' و');
 
   const runStep = () => (step.kind === 'call' ? runAction(step.run) : undefined);
   const runAction = async (fn: () => Promise<CourierOrder>) => {
@@ -296,9 +301,10 @@ export default function CourierChatScreen() {
             {order.shop ? (
               <View style={styles.shopNote}>
                 <AppText size={fontSize.body2} weight="bold" lineHeight={1.6} color={colors.warningText}>
-                  {order.shop.itemsPaidToShop
-                    ? `المحل جهّز الأوردر والعميل دفع تمنه للمحل (${money(shopBill)}). استلمه بس، وحصّل من العميل التوصيل.`
-                    : `المحل جهّز الأوردر وعمل الفاتورة (${money(shopBill)}). ادفعها للمحل كاش وانت بتستلم، وحصّلها من العميل مع التوصيل.`}
+                  {restaurantPaid
+                    ? `${restaurantNames || 'المحل'} جهّز الأكل والعميل دفع تمنه للمحل (${money(shopBill)}). استلمه بس${otherShops ? '' : '، وحصّل من العميل التوصيل'}.`
+                    : `${restaurantNames || 'المحل'} جهّز الأكل وعمل الفاتورة (${money(shopBill)}). ادفعها للمحل كاش وانت بتستلم، وحصّلها من العميل مع التوصيل.`}
+                  {otherShops ? ` وبعدها اشتري طلب ${otherShops} وارفع فاتورته زي العادي.` : ''}
                 </AppText>
                 {order.shop.readyAt ? (
                   <AppText size={fontSize.sm} color={colors.warningText}>

@@ -68,7 +68,20 @@ export type OrderStop = {
   status: 'pending' | 'arrived' | 'purchased';
   /** products the customer picked from a dashboard shop (empty / missing for free-text stops) */
   items?: StopItem[];
+  /** a restaurant (dashboard shop): it accepts, prepares and writes this stop's invoice */
+  managed?: boolean;
+  /** the restaurant's answer; null / missing for a normal shop. rejected / timed_out / dropped = left the order */
+  shopStatus?: StopShopStatus | null;
+  /** this restaurant's timer, payment and wallets (null for a normal shop) */
+  shop?: ShopFlow | null;
 };
+
+export type StopShopStatus = 'pending' | 'accepted' | 'rejected' | 'timed_out' | 'dropped';
+
+/** The stop is still part of the order (a normal shop, or a restaurant that accepted / hasn't answered yet). */
+export function stopActive(s: OrderStop): boolean {
+  return !s.managed || !s.shopStatus || s.shopStatus === 'pending' || s.shopStatus === 'accepted';
+}
 
 /** Courier of the customer's own order. Wallet and phone only while the order is in progress (accepted … to_customer). */
 export type AssignedCourier = {
@@ -195,7 +208,8 @@ export type FinalInvoice = {
   orderId: number;
   orderNumber: string;
   status: OrderStatus;
-  invoices: { invoiceId: number; stopId: number | null; placeNo?: number | null; shopName: string | null; total: number }[];
+  /** paidToShop: a restaurant paid by transfer — the courier doesn't collect it */
+  invoices: { invoiceId: number; stopId: number | null; placeNo?: number | null; shopName: string | null; total: number; paidToShop?: boolean }[];
   itemsTotal: number;
   deliveryFee: number;
   /** the customer's points voucher, off the delivery fee only (capped at it); 0 when none */
@@ -203,7 +217,7 @@ export type FinalInvoice = {
   /** what the courier collects = items + fee − pointsDiscount */
   total: number;
   paymentMethod: PaymentMethod;
-  /** dashboard shop + transfer: the customer paid the items to the SHOP, so total = fee − discount only */
+  /** every shop of the order was a restaurant paid by transfer: total = fee − discount only */
   itemsPaidToShop?: boolean;
   /** every stop has an invoice */
   complete: boolean;
@@ -292,7 +306,7 @@ export async function uploadVoiceNote(uri: string, durationSec: number): Promise
 }
 
 export async function createShopsOrder(body: {
-  /** dashboard shop: `items` = picked products (then text / voice are optional); one stop only */
+  /** restaurant (dashboard shop): `items` = picked products (then text / voice are optional); + ONE other shop at most */
   stops: { shopId: number; requestText: string; voiceNoteId?: number; items?: { productId: number; quantity: number }[] }[];
   dropoff: DropoffBody;
   paymentMethod: PaymentMethod;
@@ -471,12 +485,20 @@ export type ShopFlow = {
   itemsPaidToShop: boolean;
   walletVodafoneCash: string | null;
   walletInstapay: string | null;
+  /** the stop this block is about, its name and the restaurant's answer */
+  stopId?: number;
+  shopName?: string;
+  status?: StopShopStatus | null;
 };
 
-/** "حوّلت للمحل": transfer order, shop accepted, not confirmed yet. Screenshot optional. */
-export async function reportShopPayment(orderId: number, photoUri: string | null): Promise<CustomerOrder> {
+/**
+ * "حوّلت للمحل": transfer order, that restaurant accepted, not confirmed yet. Screenshot optional. `stopId` = which
+ * restaurant was paid (needed when two wait for their money).
+ */
+export async function reportShopPayment(orderId: number, photoUri: string | null, stopId?: number): Promise<CustomerOrder> {
   const form = new FormData();
   if (photoUri) await appendImage(form, 'photo', photoUri);
+  if (stopId != null) form.append('stopId', String(stopId));
   const { data } = await api.post<CustomerOrder>(`/api/v1/orders/${orderId}/shop-payment`, form, { ...multipart(), timeout: 90_000 });
   return data;
 }

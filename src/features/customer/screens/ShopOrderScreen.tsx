@@ -19,7 +19,7 @@ import {
   TextArea,
   TopBar,
 } from '@/components/ui';
-import { dropoffFieldError, FEE_STEP, MAX_SHOPS } from '@/features/orders/limits';
+import { dropoffFieldError, FEE_STEP, MAX_SHOPS, MAX_SHOPS_WITH_RESTAURANT } from '@/features/orders/limits';
 import { hasPoint, toDropoffBody, useOrderDraft } from '@/store/orderDraft';
 import { colors, fontSize, radii, spacing } from '@/theme';
 import { showErrorPopup } from '@/utils/alert';
@@ -66,7 +66,10 @@ export default function ShopOrderScreen() {
   // the server's complaint about an address; shown only while that same address is chosen
   const [addressComplaint, setAddressComplaint] = useState<{ about: unknown; message: string } | null>(null);
   const n = draft.shops.length;
-  const full = n >= MAX_SHOPS;
+  /** a restaurant (dashboard shop) is in the order: + ONE other shop at most; transfer = pay the restaurant for its food */
+  const managed = draft.shops.some((s) => s.managed);
+  const allManaged = n > 0 && draft.shops.every((s) => s.managed);
+  const full = n >= (managed ? MAX_SHOPS_WITH_RESTAURANT : MAX_SHOPS);
   const shopKey = draft.shops.map((s) => s.shopId).join(',');
   const { delivery } = draft;
   const point = hasPoint(delivery) ? { lat: delivery.lat, lng: delivery.lng } : null;
@@ -151,8 +154,6 @@ export default function ShopOrderScreen() {
     }
   };
 
-  /** a dashboard shop is in the order: it's alone (no "add shop"), transfer = pay the SHOP for the food */
-  const managed = draft.shops.some((s) => s.managed);
   const foodTotal = draft.shops.reduce((t, s) => t + cartTotal(s.cart), 0);
   const feeText = offer != null ? `${money(offer)} توصيل` : price ? `${money(price.min)} توصيل` : undefined;
 
@@ -235,9 +236,9 @@ export default function ShopOrderScreen() {
         </Card>
       ) : null}
 
-      {managed ? null : full ? (
+      {full ? (
         <AppText size={fontSize.body2} color={colors.textMuted} center>
-          {`وصلت لأقصى عدد (${ar(MAX_SHOPS)} محلات في الأوردر)`}
+          {managed ? 'مع المطعم تقدر تطلب من محل واحد كمان بس' : `وصلت لأقصى عدد (${ar(MAX_SHOPS)} محلات في الأوردر)`}
         </AppText>
       ) : (
         <Pressable
@@ -262,10 +263,14 @@ export default function ShopOrderScreen() {
 
       <Card padding={spacing.xl} gap={spacing.md}>
         <SectionTitle>هتدفع إزاي؟</SectionTitle>
-        <PaymentChoice value={draft.payment} onChange={draft.setPayment} shop={managed} />
+        <PaymentChoice value={draft.payment} onChange={draft.setPayment} shop={allManaged} />
         <AppText size={fontSize.sm} color={colors.textMuted}>
           {managed && draft.payment === 'transfer'
-            ? 'تحويل: بعد ما المحل يوافق هتحوّل تمن الأكل على محفظة المحل مباشرة، والمندوب ياخد منك التوصيل بس'
+            ? allManaged
+              ? n > 1
+                ? 'تحويل: كل مطعم يوافق هتحوّله تمن أكله على محفظته مباشرة، والمندوب ياخد منك التوصيل بس'
+                : 'تحويل: بعد ما المحل يوافق هتحوّل تمن الأكل على محفظة المحل مباشرة، والمندوب ياخد منك التوصيل بس'
+              : 'تحويل: تمن أكل المطعم بتحوّله على محفظة المطعم مباشرة، وتمن المحل التاني والتوصيل بتحوّلهم للمندوب'
             : 'وهتكسب نقاط على كل أوردر يتسلّم'}
         </AppText>
       </Card>
@@ -318,7 +323,9 @@ export default function ShopOrderScreen() {
           </AppText>
         )}
         <AppText size={fontSize.sm} lineHeight={1.6} color={colors.textMuted}>
-          {managed
+          {managed && !allManaged
+            ? 'المطعم بيسعّر أكله وهو بيوافق، وتمن المحل التاني بيظهرلك في فاتورته بعد ما المندوب يشتري.'
+            : managed
             ? foodTotal > 0
               ? `تمن الأكل ${money(foodTotal)} حسب أسعار المحل (لو كتبت حاجة زيادة المحل هيسعّرها وهو بيوافق).`
               : 'المحل هيسعّر طلبك وهو بيوافق، وهتشوف الفاتورة قبل ما المندوب يتحرك.'

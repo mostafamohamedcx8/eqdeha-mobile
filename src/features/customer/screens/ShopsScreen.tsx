@@ -25,16 +25,19 @@ function parseCategoryId(v: string | undefined): number | undefined {
  * every active category. The search box matches part of the shop name or street (on the server).
  * Tapping a shop adds it to the order and opens 07-ShopOrder.
  * With `?pick=1` (from "ضيف محل تاني") it adds the shop and goes back.
+ * With `?managed=1` (Home's "المطاعم والمشويات" card) it lists the restaurants (dashboard shops) only; the normal
+ * list never shows them. While picking, both lists can be switched (a restaurant + ONE other shop per order).
  */
 export default function ShopsScreen() {
-  const params = useLocalSearchParams<{ categoryId?: string; pick?: string }>();
+  const params = useLocalSearchParams<{ categoryId?: string; pick?: string; managed?: string }>();
   const [categoryId, setCategoryId] = useState(() => parseCategoryId(params.categoryId));
   const [q, setQ] = useState('');
   const picking = params.pick === '1';
+  const [managed, setManaged] = useState(params.managed === '1');
 
   const categories = useCategories((s) => s.items);
   const loadCategories = useCategories((s) => s.load);
-  const shops = useShops({ categoryId, q });
+  const shops = useShops({ categoryId: managed ? undefined : categoryId, q, managed });
   const draftShops = useOrderDraft((s) => s.shops);
   const addShop = useOrderDraft((s) => s.addShop);
 
@@ -64,15 +67,13 @@ export default function ShopsScreen() {
       showErrorPopup(`أقصى حاجة ${ar(MAX_SHOPS)} محلات في نفس الأوردر`, 'مينفعش تضيف محل تاني');
       return;
     }
-    if (added === 'single' && !picking) {
-      // just opening a shop (not adding one to the order): an unfinished order with other shops is still in the
-      // draft. A dashboard shop is ordered alone → offer to start a new order with this shop instead of refusing.
+    if (added === 'pair' && !picking) {
+      // just opening a shop (not adding one to the order): an unfinished order is still in the draft, and a
+      // restaurant shares its order with ONE other shop only → offer to start a new order with this shop.
       const others = draftShops.map((d) => d.name).join('، ');
       confirmAction(
         'تبدأ أوردر جديد؟',
-        shop.managed
-          ? `${shop.name} بيتطلب منه لوحده. عندك أوردر مكملتوش فيه (${others})، تمسحه وتبدأ أوردر من ${shop.name}؟`
-          : `عندك أوردر مكملتوش من ${others}، والمحل ده بيتطلب منه لوحده. تمسحه وتبدأ أوردر من ${shop.name}؟`,
+        `مع المطعم تقدر تطلب من محل واحد كمان بس. عندك أوردر مكملتوش فيه (${others})، تمسحه وتبدأ أوردر من ${shop.name}؟`,
         'ابدأ أوردر جديد',
         () => {
           useOrderDraft.setState({ shops: [] }); // only the shops: address, payment and the rest stay
@@ -82,20 +83,16 @@ export default function ShopsScreen() {
       );
       return;
     }
-    if (added === 'single') {
-      showErrorPopup(
-        shop.managed
-          ? `${shop.name} بيحضّر طلبك بنفسه، فلازم تطلب منه لوحده في أوردر منفصل`
-          : 'المحل اللي في الأوردر بيحضّر الطلب بنفسه، فمينفعش تضيف معاه محل تاني',
-        'مينفعش تضيف المحل ده',
-      );
+    if (added === 'pair') {
+      showErrorPopup('مع المطعم تقدر تضيف محل واحد بس في نفس الأوردر', 'مينفعش تضيف المحل ده');
       return;
     }
     if (picking) router.back();
     else router.push('/shop-order');
   };
 
-  const filtered = categoryId !== undefined || q.trim() !== '';
+  const filtered = (!managed && categoryId !== undefined) || q.trim() !== '';
+  const title = picking ? 'ضيف محل للأوردر' : managed ? 'المطاعم والمشويات' : 'المحلات';
 
   return (
     <ScreenContainer
@@ -103,17 +100,32 @@ export default function ShopsScreen() {
       onEndReached={shops.loadMore}
       header={
         <>
-          <TopBar title={picking ? 'ضيف محل للأوردر' : 'المحلات'} onBack={() => goBack('/home')}>
-            <SearchInput value={q} onChangeText={setQ} placeholder="دوّر باسم المحل أو الشارع" />
+          <TopBar title={title} onBack={() => goBack('/home')}>
+            <SearchInput
+              value={q}
+              onChangeText={setQ}
+              placeholder={managed ? 'دوّر باسم المطعم أو الشارع' : 'دوّر باسم المحل أو الشارع'}
+            />
           </TopBar>
-          <View style={styles.filters}>
-            <ChipRow>
-              <FilterChip label="الكل" selected={categoryId === undefined} onPress={() => setCategoryId(undefined)} />
-              {(categories ?? []).map((c) => (
-                <FilterChip key={c.id} label={c.name} selected={categoryId === c.id} onPress={() => setCategoryId(c.id)} />
-              ))}
-            </ChipRow>
-          </View>
+          {picking || !managed ? (
+            <View style={styles.filters}>
+              {picking ? (
+                // adding a second shop: it may be a restaurant or a normal shop
+                <ChipRow>
+                  <FilterChip label="المحلات" selected={!managed} onPress={() => setManaged(false)} />
+                  <FilterChip label="المطاعم والمشويات" selected={managed} onPress={() => setManaged(true)} />
+                </ChipRow>
+              ) : null}
+              {!managed ? (
+                <ChipRow>
+                  <FilterChip label="الكل" selected={categoryId === undefined} onPress={() => setCategoryId(undefined)} />
+                  {(categories ?? []).map((c) => (
+                    <FilterChip key={c.id} label={c.name} selected={categoryId === c.id} onPress={() => setCategoryId(c.id)} />
+                  ))}
+                </ChipRow>
+              ) : null}
+            </View>
+          ) : null}
         </>
       }
       contentStyle={styles.list}>
@@ -139,7 +151,7 @@ export default function ShopsScreen() {
         <>
           <View style={styles.countRow}>
             <AppText size={fontSize.body2} color={colors.textMuted}>
-              {`${ar(shops.totalItems)} محل في منطقتك`}
+              {managed ? `${ar(shops.totalItems)} مطعم بيجهّز طلبك بنفسه` : `${ar(shops.totalItems)} محل في منطقتك`}
             </AppText>
             {shops.loading ? <ActivityIndicator size="small" color={colors.primary} /> : null}
           </View>
@@ -156,7 +168,7 @@ export default function ShopsScreen() {
           {shops.items.length === 0 && !shops.loading ? (
             <View style={styles.empty}>
               <AppText size={fontSize.lg} weight="bold" center>
-                {filtered ? 'مفيش محلات بالبحث ده' : 'لسه مفيش محلات'}
+                {filtered ? (managed ? 'مفيش مطاعم بالبحث ده' : 'مفيش محلات بالبحث ده') : managed ? 'لسه مفيش مطاعم' : 'لسه مفيش محلات'}
               </AppText>
               <AppText size={fontSize.body} color={colors.textMuted} center>
                 {filtered

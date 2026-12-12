@@ -1,4 +1,5 @@
 import type { AssignedCourier, CourierPublic, CustomerOrder, OrderStatus, RatingTag, WalletType } from '@/api/orders';
+import { stopActive } from '@/api/orders';
 import type { CourierOrder } from '@/api/courier';
 import { fileUrl } from '@/api/config';
 import { colors } from '@/theme';
@@ -407,14 +408,17 @@ export const minutesLeft = (iso: string | null | undefined, now = Date.now()) =>
 /** Timeline of a dashboard shop order: the shop prepares first, the courier moves when the food is almost ready. */
 function shopTrackingSteps(o: CustomerOrder): { steps: { title: string; subtitle?: string }[]; current: number } {
   const s = o.shop!;
-  const shopName = o.stops[0]?.shopName ?? 'المحل';
+  // the restaurants still in the order (an order may hold two, or a restaurant + a normal shop)
+  const active = o.stops.filter(stopActive);
+  const restaurants = active.filter((st) => st.managed);
+  const shopName = (restaurants.length ? restaurants : o.stops.slice(0, 1)).map((st) => st.shopName).join(' و') || 'المحل';
   const steps = [
     {
       title: o.status === 'shop_pending' ? `مستني ${shopName} يوافق` : `${shopName} بيحضّر طلبك`,
       subtitle: s.readyAt ? `جاهز حوالي ${timeText(s.readyAt)}` : s.shopAcceptedAt ? `وافق ${timeText(s.shopAcceptedAt)}` : undefined,
     },
     { title: 'مندوب قبل الأوردر', subtitle: o.acceptedAt ? timeText(o.acceptedAt) : 'بيظهر للمناديب قبل ما الأكل يجهز بشوية' },
-    { title: 'المندوب رايح يستلم من المحل' },
+    { title: active.length > 1 ? 'المندوب بيلف على المحلات' : 'المندوب رايح يستلم من المحل' },
     { title: 'في الطريق ليك', subtitle: o.pickedUpAt ? `استلم الأكل ${timeText(o.pickedUpAt)}` : undefined },
     { title: 'تم التسليم', subtitle: o.deliveredAt ? timeText(o.deliveredAt) : undefined },
   ];

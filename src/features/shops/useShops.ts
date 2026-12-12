@@ -7,8 +7,8 @@ const PAGE_SIZE = 20;
 /** Wait this long after the last keystroke before searching on the server. */
 const SEARCH_DEBOUNCE_MS = 350;
 
-/** categoryId undefined = "الكل"; q = part of the shop name or street. */
-export type ShopsFilter = { categoryId?: number; q: string };
+/** categoryId undefined = "الكل"; q = part of the shop name or street; managed = the restaurants list. */
+export type ShopsFilter = { categoryId?: number; q: string; managed?: boolean };
 
 type State = {
   items: Shop[] | null;
@@ -27,7 +27,7 @@ const initial: State = { items: null, totalItems: 0, page: 0, hasNext: false, lo
  * GET /api/v1/shops with the screen's filters. Reloads from page 0 whenever a filter changes
  * (search text debounced); `loadMore` fetches the next page. Answers of an older filter are ignored.
  */
-export function useShops({ categoryId, q }: ShopsFilter) {
+export function useShops({ categoryId, q, managed = false }: ShopsFilter) {
   const [state, setState] = useState<State>(initial);
   const [query, setQuery] = useState(q.trim());
   const request = useRef(0);
@@ -42,7 +42,7 @@ export function useShops({ categoryId, q }: ShopsFilter) {
       const id = ++request.current;
       setState((s) => (page === 0 ? { ...s, loading: true, error: null } : { ...s, loadingMore: true }));
       try {
-        const res = await getShops({ categoryId, q: query || undefined, page, size: PAGE_SIZE });
+        const res = await getShops({ categoryId, q: query || undefined, page, size: PAGE_SIZE, managed });
         if (id !== request.current) return;
         setState((s) => ({
           items: page === 0 ? res.items : [...(s.items ?? []), ...res.items.filter((n) => !s.items?.some((o) => o.id === n.id))],
@@ -59,7 +59,7 @@ export function useShops({ categoryId, q }: ShopsFilter) {
         setState((s) => (page === 0 ? { ...s, items: null, loading: false, error: errorMessage(e) } : { ...s, loadingMore: false }));
       }
     },
-    [categoryId, query],
+    [categoryId, query, managed],
   );
 
   useEffect(() => {

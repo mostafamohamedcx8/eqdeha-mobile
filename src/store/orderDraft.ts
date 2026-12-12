@@ -2,12 +2,13 @@ import { create } from 'zustand';
 
 import type { Shop } from '@/api/catalog';
 import type { DropoffBody, OrderScope, PaymentMethod } from '@/api/orders';
-import { MAX_SHOPS } from '@/features/orders/limits';
+import { MAX_SHOPS, MAX_SHOPS_WITH_RESTAURANT } from '@/features/orders/limits';
 
 /** A shop picked from GET /api/v1/shops (snapshot for 07-ShopOrder) + what the customer wants from it. */
 /**
- * A picked shop + what the customer wants from it. `managed` = a dashboard shop: it must be ordered ALONE and the
- * customer may pick its products (`cart`, then the note / voice are optional).
+ * A picked shop + what the customer wants from it. `managed` = a dashboard shop (restaurant): it prepares the order
+ * first, may share it with ONE other shop only, and the customer may pick its products (`cart`, then the note / voice
+ * are optional).
  */
 export type DraftShop = {
   shopId: number;
@@ -23,8 +24,8 @@ export type DraftShop = {
 /** One picked product of a dashboard shop. */
 export type CartLine = { productId: number; name: string; price: number; qty: number };
 
-/** addShop: ok · full (max shops) · single (a dashboard shop can't share an order) */
-export type AddShopResult = 'ok' | 'full' | 'single';
+/** addShop: ok · full (max shops) · pair (a restaurant + one other shop at most) */
+export type AddShopResult = 'ok' | 'full' | 'pair';
 
 /** A recording made on this phone, not uploaded yet (uploaded when the order is sent). */
 export type DraftVoice = { uri: string; durationSec: number };
@@ -137,8 +138,8 @@ export const useOrderDraft = create<OrderDraftState>((set, get) => ({
       set({ shops: shops.map((s) => (s.shopId === shop.id ? { ...s, managed: !!shop.managed } : s)) });
       return 'ok';
     }
-    // a dashboard shop is ordered alone (the shop prepares it first)
-    if (shops.length > 0 && (shop.managed || shops.some((s) => s.managed))) return 'single';
+    // a dashboard shop (restaurant) + ONE other shop at most (dashboard or normal)
+    if ((shop.managed || shops.some((s) => s.managed)) && shops.length >= MAX_SHOPS_WITH_RESTAURANT) return 'pair';
     if (shops.length >= MAX_SHOPS) return 'full';
     set({
       shops: [

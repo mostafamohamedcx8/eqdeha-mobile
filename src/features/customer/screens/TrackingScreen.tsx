@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { errorMessage } from '@/api/client';
-import { cancelOrder, type CustomerOrder, type Invoice } from '@/api/orders';
+import { cancelOrder, stopActive, type CustomerOrder, type Invoice } from '@/api/orders';
 import { LockIcon, ReceiptIcon } from '@/components/icons';
 import {
   AppText,
@@ -98,7 +98,9 @@ export default function TrackingScreen() {
   // dashboard shop: only until the shop accepts
   const atShop = order.status === 'shop_pending' || order.status === 'preparing';
   const canCancel = order.shop ? order.status === 'shop_pending' : CANCELLABLE.includes(order.status) && invoices.length === 0;
+  // transfer + a restaurant: its food goes to the restaurant; a normal shop's items + the fee go to the courier
   const foodPaidToShop = !!order.shop && order.paymentMethod === 'transfer';
+  const mixed = foodPaidToShop && order.stops.some((s) => !s.managed && stopActive(s));
   const courier = order.courier ? courierView(order.courier) : null;
 
   return (
@@ -182,7 +184,7 @@ export default function TrackingScreen() {
         />
         <KeyValueRow
           label="الدفع"
-          value={foodPaidToShop ? 'الأكل: تحويل للمحل · التوصيل: للمندوب' : order.paymentMethod === 'transfer' ? 'للمندوب: تحويل' : 'للمندوب: كاش'}
+          value={mixed ? 'الأكل: تحويل للمطعم · المحل التاني والتوصيل: للمندوب' : foodPaidToShop ? 'الأكل: تحويل للمحل · التوصيل: للمندوب' : order.paymentMethod === 'transfer' ? 'للمندوب: تحويل' : 'للمندوب: كاش'}
           color={colors.textMuted}
           valueColor={colors.text}
           valueWeight="bold"
@@ -273,7 +275,13 @@ function OrderLines({ order, invoices }: { order: CustomerOrder; invoices: Invoi
           <View key={s.id} style={styles.stop}>
             <KeyValueRow
               label={`${ar(s.seq)}. ${s.shopName}`}
-              value={<StatusPill label={invoiced ? 'الفاتورة وصلت' : order.shop ? 'المحل بيسعّر' : 'لسه'} tone={invoiced ? 'warning' : 'neutral'} />}
+              value={
+                !stopActive(s) ? (
+                  <StatusPill label={s.shopStatus === 'rejected' ? 'رفض الطلب' : 'مردّش'} tone="danger" />
+                ) : (
+                  <StatusPill label={invoiced ? 'الفاتورة وصلت' : s.managed || (order.shop && s.managed === undefined) ? 'المحل بيسعّر' : 'لسه'} tone={invoiced ? 'warning' : 'neutral'} />
+                )
+              }
             />
             {/* products picked from a dashboard shop */}
             {s.items?.map((it, k) => (

@@ -4,6 +4,9 @@
  */
 export const MAX_SHOPS = 5;
 
+/** A restaurant (dashboard shop) shares its order with ONE other shop at most (backend SHOP_PAIR_ONLY). */
+export const MAX_SHOPS_WITH_RESTAURANT = 2;
+
 /** Fallback "+ / −" step of a negotiable fee; the server sends the real one (`feeStep`, config fee_step = 1 EGP). */
 export const FEE_STEP = 1;
 

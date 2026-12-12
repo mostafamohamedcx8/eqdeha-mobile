@@ -24,6 +24,12 @@ async function pickupAndGo(id: number): Promise<CourierOrder> {
   return headToCustomer(id);
 }
 
+/**
+ * The restaurants (dashboard shops) of an order: they prepare and invoice themselves. Old servers sent no per-stop
+ * flag: then every stop of a restaurant order is one.
+ */
+export const restaurantStops = (o: CourierOrder) => (o.shop ? o.stops.filter((s) => s.managed !== false) : []);
+
 /** Shops without an invoice yet. */
 const remainingStops = (o: CourierOrder, invoices: Invoice[]) => {
   const invoiced = new Set(invoices.map((i) => i.stopId));
@@ -66,13 +72,19 @@ export function nextStep(o: CourierOrder, invoices: Invoice[], chosenStopId?: nu
         const label = places > 1 ? `صوّر واعمل فاتورة ${placeName(p, places)} (${ar(p)} من ${ar(places)})` : 'صوّر واعمل الفاتورة';
         return { kind: 'invoice', label, stopId: null, placeNo: p };
       }
-      // dashboard shop: the shop already made the invoice — arrive, take the food, go
-      if (o.shop) {
-        const stop = o.stops[0];
-        if (o.status === 'to_shop' && stop) return { kind: 'call', label: `وصلت ${stop.shopName}`, run: () => arriveAtStop(o.id, stop.id) };
-        const label = o.shop.itemsPaidToShop
-          ? 'استلمت الأوردر (مدفوع للمحل) · في الطريق للعميل'
-          : 'دفعت للمحل واستلمت الأوردر · في الطريق للعميل';
+      // restaurant (dashboard shop): it already made its invoice. A normal shop of the same order is bought as
+      // usual (below); once nothing is left to invoice: arrive, take the food, go
+      if (o.shop && !remainingStops(o, invoices).length) {
+        const restaurants = restaurantStops(o);
+        const names = restaurants.map((s) => s.shopName).join(' و') || 'المحل';
+        const mixed = o.stops.length > restaurants.length;
+        const first = restaurants[0];
+        if (o.status === 'to_shop' && first) return { kind: 'call', label: `وصلت ${first.shopName}`, run: () => arriveAtStop(o.id, first.id) };
+        const paid = restaurants.length > 0 && restaurants.every((s) => (s.shop ?? o.shop)?.itemsPaidToShop);
+        const what = mixed ? 'كل الحاجة' : 'الأوردر';
+        const label = paid
+          ? `استلمت ${what} (أكل ${names} مدفوع) · في الطريق للعميل`
+          : `دفعت لـ${names} واستلمت ${what} · في الطريق للعميل`;
         return { kind: 'call', label, run: () => pickupAndGo(o.id) };
       }
       const remaining = remainingStops(o, invoices);

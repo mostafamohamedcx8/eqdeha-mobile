@@ -65,6 +65,8 @@ export type ShopsQuery = {
   categoryId?: number;
   /** part of the shop name or street (server-side contains search) */
   q?: string;
+  /** true = restaurants (dashboard shops) only; omitted / false = normal shops only (they never mix in one list) */
+  managed?: boolean;
   page?: number;
   size?: number;
 };

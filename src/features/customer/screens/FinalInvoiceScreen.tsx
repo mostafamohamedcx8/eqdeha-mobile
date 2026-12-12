@@ -4,7 +4,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { errorMessage } from '@/api/client';
 import { fileUrl } from '@/api/config';
-import { getFinalInvoice, payCash, reportPayment, type FinalInvoice, type PaymentMethod } from '@/api/orders';
+import { getFinalInvoice, payCash, reportPayment, stopActive, type FinalInvoice, type PaymentMethod } from '@/api/orders';
 import {
   AppText,
   Button,
@@ -91,8 +91,10 @@ export default function FinalInvoiceScreen() {
   const ready = final.complete; // the last shop's invoice is in
   const c = order.courier ? courierView(order.courier) : null;
   const done = isDone(order.status);
-  const n = order.type === 'shops' ? order.stops.length : 1;
+  const n = order.type === 'shops' ? order.stops.filter(stopActive).length : 1;
   const due = final.total;
+  /** items a restaurant got by transfer (not collected by the courier) */
+  const paidToShop = final.invoices.filter((i) => i.paidToShop).reduce((t, i) => t + i.total, 0);
 
   const methods: { id: PaymentMethod; title: string; sub: string }[] = [
     { id: 'cash', title: 'كاش للمندوب', sub: 'تدفع الفاتورة كلها وقت الاستلام' },
@@ -182,11 +184,19 @@ export default function FinalInvoiceScreen() {
             {`لسه ${final.invoices.length ? 'في فواتير جاية' : 'مفيش فواتير'} — الإجمالي بيتحدّث أول ما المندوب يشتري.`}
           </AppText>
         ) : null}
-        <KeyValueRow
-          label={final.itemsPaidToShop ? "تمن الأكل (اتدفع للمحل بالتحويل)" : "تمن الحاجات"}
-          value={final.itemsPaidToShop ? `✓ ${money(final.itemsTotal)}` : money(final.itemsTotal)}
-          color={final.itemsPaidToShop ? colors.successText : colors.textMuted}
-        />
+        {!final.itemsPaidToShop && paidToShop > 0 ? (
+          // a restaurant paid by transfer + a shop the courier bought from
+          <>
+            <KeyValueRow label="تمن أكل المطعم (اتدفع للمطعم بالتحويل)" value={`✓ ${money(paidToShop)}`} color={colors.successText} />
+            <KeyValueRow label="تمن الحاجات" value={money(final.itemsTotal - paidToShop)} color={colors.textMuted} />
+          </>
+        ) : (
+          <KeyValueRow
+            label={final.itemsPaidToShop ? "تمن الأكل (اتدفع للمحل بالتحويل)" : "تمن الحاجات"}
+            value={final.itemsPaidToShop ? `✓ ${money(final.itemsTotal)}` : money(final.itemsTotal)}
+            color={final.itemsPaidToShop ? colors.successText : colors.textMuted}
+          />
+        )}
         <KeyValueRow label={order.type === 'shops' ? `التوصيل (${shopsWord(n)})` : 'التوصيل'} value={money(final.deliveryFee)} color={colors.textMuted} />
         {final.pointsDiscount > 0 ? (
           <KeyValueRow label="خصم النقاط (من التوصيل)" value={`−${money(final.pointsDiscount)}`} color={colors.successText} valueColor={colors.successText} />
